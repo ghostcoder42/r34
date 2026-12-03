@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { useModelVideos, useVideoDetail, useVideos } from './video-queries';
+import { useMemberVideos, useModelVideos, useVideoDetail, useVideos } from './video-queries';
 
 const fixturesDir = join(__dirname, '..', '..', '__mocks__', 'fixtures');
 const loadFixture = (name: string) => readFileSync(join(fixturesDir, name), 'utf-8');
@@ -126,6 +126,43 @@ describe('video-queries', () => {
         data: expect.arrayContaining([expect.objectContaining({ id: '4406161' })]),
         nextCursor: 2,
       });
+    });
+  });
+
+  describe('useMemberVideos fetcher', () => {
+    const fetcher = useMemberVideos.fetcher as (
+      vars: unknown,
+      context: { pageParam: unknown }
+    ) => Promise<Page>;
+
+    it("fetches a member's uploaded videos from their profile page", async () => {
+      const fetchPage = getFetchPage();
+      fetchPage.mockResolvedValueOnce(loadFixture('site-member.html'));
+
+      const result = await fetcher({ memberId: '26564' }, { pageParam: 1 });
+
+      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/members/26564/');
+      expect(result).toEqual({
+        // Only the uploads: the profile also lists the member's favourites.
+        data: [
+          expect.objectContaining({ id: '4759547' }),
+          expect.objectContaining({ id: '4759529' }),
+        ],
+        nextCursor: 2,
+      });
+    });
+
+    it('pages with ?from_videos=N and stops after the last uploads page', async () => {
+      const fetchPage = getFetchPage();
+      fetchPage.mockResolvedValueOnce(loadFixture('site-member-last.html'));
+
+      const result = await fetcher({ memberId: '26564' }, { pageParam: 121 });
+
+      expect(fetchPage).toHaveBeenCalledWith(
+        'https://rule34video.com/members/26564/?from_videos=121'
+      );
+      expect(result.data.map((v) => v.id)).toEqual(['3055385']);
+      expect(result.nextCursor).toBeUndefined();
     });
   });
 });

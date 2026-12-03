@@ -2,6 +2,7 @@ import {
   buildListUrl,
   buildVideoUrl,
   fetchPage,
+  parseMemberVideoList,
   parseVideoDetail,
   parseVideoList,
 } from '@/lib/r34/scraper';
@@ -98,15 +99,18 @@ export const useMemberVideos = createInfiniteQuery<
 >({
   queryKey: ['memberVideos'],
   initialPageParam: 1,
-  fetcher: async (variables) => {
-    // Member pagination is AJAX-only, so only page 1 is reachable by URL.
-    const url = buildListUrl({ member: variables.memberId, page: 1 });
+  fetcher: async (variables, { pageParam }) => {
+    const page = pageParam as number;
+    const url = buildListUrl({ member: variables.memberId, page });
     if (!url) return { data: [], nextCursor: undefined };
 
+    // The profile page is a different template from the other lists, and it
+    // stacks the member's favourites under their uploads — only the uploads
+    // block is this author's work.
     const html = await fetchPage(url);
-    const videos = parseVideoList(html);
+    const { videos, hasNextPage } = parseMemberVideoList(html);
 
-    return { data: videos, nextCursor: undefined };
+    return { data: videos, nextCursor: hasNextPage ? page + 1 : undefined };
   },
   getNextPageParam: (lastPage) => lastPage.nextCursor,
 });

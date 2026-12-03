@@ -44,6 +44,24 @@ function decodeEntities(text: string): string {
     .replace(/&amp;/g, '&');
 }
 
+/** Value of an attribute in a tag's source, or undefined when absent. */
+function attr(tagSource: string, name: string): string | undefined {
+  return tagSource.match(new RegExp(`\\s${name}="([^"]*)"`, 'i'))?.[1];
+}
+
+/**
+ * The list block whose container carries id="{blockId}", up to the next list
+ * block. Member pages stack several independently paged lists, so a page-wide
+ * scan would mix them up.
+ */
+function listBlock(html: string, blockId: string): string {
+  const at = html.indexOf(`id="${blockId}"`);
+  if (at < 0) return '';
+  const open = html.lastIndexOf('<div', at);
+  const nextBlock = html.indexOf('data-rdm-list=', html.indexOf('>', at) + 1);
+  return html.slice(open, nextBlock < 0 ? undefined : nextBlock);
+}
+
 /**
  * Fetch a page as text with a desktop UA + timeout. Failures are classified
  * (timeout / Cloudflare block / offline / site-unreachable / …) into
@@ -146,6 +164,55 @@ export function parseVideoList(html: string): VideoListItem[] {
   }
 
   return videos;
+}
+
+/**
+ * One "uploaded videos" page of a member profile.
+ */
+export type MemberVideoPage = {
+  videos: VideoListItem[];
+  hasNextPage: boolean;
+};
+
+/**
+ * The videos a member uploaded, from their profile page. That page is a
+ * different template from the search/tag lists: cards are
+ * `<div class="item ma-v" data-id data-title data-url …>` instead of the
+ * `a.th` anchors parseVideoList reads — which is why author pages came out
+ * empty. Two video lists are stacked on it (the member's uploads, then the
+ * member's favourites), so only the uploaded block counts: a page-wide scan
+ * would pass other people's videos off as this member's.
+ */
+export function parseMemberVideoList(html: string): MemberVideoPage {
+  const block = listBlock(html, 'list_videos_uploaded_videos');
+  const videos: VideoListItem[] = [];
+
+  // A card runs from its opening tag to the next card, or to the pager.
+  const cardRegex =
+    /<div class="item ma-v[^"]*"([^>]*)>([\s\S]*?)(?=<div class="item ma-v|<div class="pagination"|$)/g;
+  for (const match of block.matchAll(cardRegex)) {
+    const [_, attrs, body] = match;
+    const url = attr(attrs, 'data-url') ?? '';
+    const [, id, slug] = url.match(/\/video\/(\d+)\/([^/?#]+)/) ?? [];
+    if (!id) continue;
+    const meta = body.match(/<div class="ma-v__m">([\s\S]*?)<\/div>/)?.[1] ?? '';
+    const facts = [...meta.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1].trim());
+    videos.push({
+      id,
+      slug: slug ?? '',
+      title: decodeEntities(attr(attrs, 'data-title') ?? ''),
+      thumbnail: cardThumbnail(body),
+      duration: body.match(/<span class="ma-dur">([^<]*)<\/span>/)?.[1] ?? '',
+      // "27K views" → "27K", the shape the other lists carry.
+      views: (facts[0] ?? '').replace(/\s*views?\s*$/i, ''),
+      rating: facts[2] ?? '',
+      previewUrl: attr(body, 'data-preview') || undefined,
+    });
+  }
+
+  // The favourites list below has its own pager, which also carries
+  // rel="next" on every profile: only the uploaded block's own link counts.
+  return { videos, hasNextPage: /rel="next"/.test(block) };
 }
 
 export function parseVideoDetail(html: string, videoId: string, slug: string): VideoDetail {
@@ -344,10 +411,13 @@ export function buildListUrl(params: {
   } else if (model) {
     url = `${BASE_URL}/models/${model}/${page}/`;
   } else if (member) {
-    // Member (uploader) profile pagination is AJAX-only, so only page 1 is
-    // reachable by URL — stop paging after that.
-    if (page > 1) return null;
-    url = `${BASE_URL}/members/${member}/`;
+    // Member profiles page with ?from_videos=N (verified against the site: a
+    // profile with 965 videos serves 121 such pages). Page 1 is the bare
+    // profile URL; a path-style /members/{id}/2/ does not exist (404).
+    url =
+      page > 1
+        ? `${BASE_URL}/members/${member}/?from_videos=${page}`
+        : `${BASE_URL}/members/${member}/`;
   } else if (tags) {
     url = `${BASE_URL}/tags/${tags}/${page}/`;
   } else if (page === 1) {

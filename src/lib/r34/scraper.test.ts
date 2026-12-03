@@ -6,6 +6,7 @@ import {
   buildListUrl,
   buildVideoUrl,
   fetchPage,
+  parseMemberVideoList,
   parseVideoDetail,
   parseVideoList,
 } from './scraper';
@@ -177,6 +178,70 @@ describe('scraper', () => {
     });
   });
 
+  describe('parseMemberVideoList', () => {
+    it("reads the member's uploaded videos from their profile page", () => {
+      const page = parseMemberVideoList(loadFixture('site-member.html'));
+
+      expect(page.videos.length).toBe(2);
+      expect(page.videos[0]).toEqual({
+        id: '4759547',
+        slug: 'sample-video-1',
+        title: 'Sample video 1',
+        thumbnail:
+          'https://rule34video.com/contents/videos_screenshots/4759000/4759547/336x189/3.jpg',
+        duration: '2:11',
+        views: '27K',
+        rating: '100%',
+        previewUrl: 'https://rule34video.com/get_file/51/4759547_preview.mp4/',
+      });
+      expect(page.videos[1]).toEqual(
+        expect.objectContaining({ id: '4759529', duration: '0:20', views: '9.0K' })
+      );
+      expect(page.hasNextPage).toBe(true);
+    });
+
+    it('is the only parser that reads a profile page', () => {
+      // Author pages came up empty because the generic list parser looks
+      // for the `a.th` anchors of search/tag lists; profile cards are divs.
+      expect(parseVideoList(loadFixture('site-member.html'))).toEqual([]);
+    });
+
+    it("reads the lazy-loaded cards' screenshots from data-rd-src", () => {
+      // On a live profile the first four cards load directly, the rest lazily.
+      const eager = loadFixture('site-member.html');
+
+      expect(parseMemberVideoList(lazilyLoaded(eager))).toEqual(parseMemberVideoList(eager));
+    });
+
+    it("leaves out the member's favourites stacked under the uploads", () => {
+      const html = loadFixture('site-member.html');
+      const favouriteId = html.match(
+        /id="list_videos_favourite_videos_items"[\s\S]*?data-id="(\d+)"/
+      )?.[1];
+
+      // The fixture does carry another member's video in that second list…
+      expect(favouriteId).toBeTruthy();
+      // …which must not be passed off as this member's upload.
+      expect(parseMemberVideoList(html).videos.map((v) => v.id)).not.toContain(favouriteId);
+    });
+
+    it('stops on the last uploads page although the favourites pager links on', () => {
+      const html = loadFixture('site-member-last.html');
+      expect(html).toContain('rel="next"'); // only the favourites list's pager by now
+
+      const page = parseMemberVideoList(html);
+
+      expect(page.videos.map((v) => v.id)).toEqual(['3055385']);
+      expect(page.hasNextPage).toBe(false);
+    });
+
+    it('yields nothing from a page without the uploaded-videos block', () => {
+      expect(parseMemberVideoList(loadFixture('site-list.html'))).toEqual({
+        videos: [],
+        hasNextPage: false,
+      });
+    });
+  });
   describe('parseVideoDetail', () => {
     it('parses video detail from HTML', () => {
       const html = loadFixture('video-detail.html');
@@ -320,9 +385,11 @@ describe('scraper', () => {
       );
     });
 
-    it('builds member URL (page 1 only; pagination is AJAX-only)', () => {
+    it('builds member URLs (?from_videos=N from the second page on)', () => {
       expect(buildListUrl({ member: '233918' })).toBe('https://rule34video.com/members/233918/');
-      expect(buildListUrl({ member: '233918', page: 2 })).toBeNull();
+      expect(buildListUrl({ member: '233918', page: 2 })).toBe(
+        'https://rule34video.com/members/233918/?from_videos=2'
+      );
     });
 
     it('builds category URL via search (site categories are franchises)', () => {
@@ -341,6 +408,10 @@ describe('scraper', () => {
         );
         expect(buildListUrl({ search: 'zone' })).toBe(
           'https://rule34video.com/search/zone/?flag1=192,1821'
+        );
+        // A URL that already carries a query takes "&".
+        expect(buildListUrl({ member: '233918', page: 2 })).toBe(
+          'https://rule34video.com/members/233918/?from_videos=2&flag1=192,1821'
         );
       } finally {
         useOrientationStore.setState({ selectedIds: [] });
