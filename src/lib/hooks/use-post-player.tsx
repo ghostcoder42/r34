@@ -78,6 +78,9 @@ export function usePostPlayer(data: VideoDetail | undefined) {
 
   const player = useVideoPlayer(videoSource, (player) => {
     player.loop = true;
+    // Android's native player defaults preservesPitch to false (iOS/web:
+    // true), so the long-press 2× boost pitched the audio up with the rate.
+    player.preservesPitch = true;
     // Feed the custom control bar's progress updates.
     player.timeUpdateEventInterval = 0.25;
     // Autoplay intent belongs to the player's CONSTRUCTION, not to an effect
