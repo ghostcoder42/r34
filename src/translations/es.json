@@ -148,5 +148,13 @@
     "clear": "Borrar",
     "cleared": "Registro borrado",
     "copy_hint": "Mantén pulsado el texto para seleccionarlo y copiarlo; Compartir envía el registro completo."
+  },
+  "share": {
+    "copy_failed": "No se pudo copiar el enlace",
+    "copy_link": "Copiar enlace",
+    "failed": "No se pudo compartir",
+    "link_copied": "Enlace copiado",
+    "title": "Compartir",
+    "to_apps": "Compartir en apps…"
   }
 }

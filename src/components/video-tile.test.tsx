@@ -1,8 +1,13 @@
+import * as Clipboard from 'expo-clipboard';
+import { Share } from 'react-native';
+import { showMessage } from 'react-native-flash-message';
+
+import { SHARE_COPY_LINK, SHARE_TO_APPS } from '@/lib/hooks/use-video-share';
 import { endVideoOpen, resetOpenGuard } from '@/lib/navigation/open-guard';
 import { useActiveDownloadsStore } from '@/lib/stores/active-downloads-store';
 import { useDownloadedStore } from '@/lib/stores/downloaded-store';
 import { useFavoritesStore } from '@/lib/stores/favorites-store';
-import { cleanup, fireEvent, render } from '@/lib/test-utils';
+import { cleanup, fireEvent, render, waitFor } from '@/lib/test-utils';
 import { Platform } from 'react-native';
 
 import { VideoTile } from './video-tile';
@@ -12,7 +17,12 @@ import { VideoTile } from './video-tile';
 // jest's mock factory can reference it.
 const mockMenu = {
   lastProps: {} as {
-    actions?: { id: string; title: string; attributes?: { disabled?: boolean } }[];
+    actions?: {
+      id: string;
+      title: string;
+      attributes?: { disabled?: boolean };
+      subactions?: { id?: string; title: string }[];
+    }[];
     onPressAction?: (e: { nativeEvent: { event: string } }) => void;
   },
 };
@@ -47,6 +57,11 @@ jest.mock('react-native-flash-message', () => ({ showMessage: jest.fn() }));
 
 const setPlatform = (os: 'android' | 'ios') =>
   Object.defineProperty(Platform, 'OS', { value: os, configurable: true, writable: true });
+
+// Stubbed once for the whole file: the system share sheet must not open here.
+jest
+  .spyOn(Share, 'share')
+  .mockResolvedValue({ action: 'dismissedAction', activityType: undefined });
 
 const item = {
   id: '1',
@@ -189,13 +204,59 @@ describe('VideoTile — gestures', () => {
 });
 
 describe('VideoTile — context menu actions', () => {
-  it('offers Favorite / Download / Follow by default', async () => {
+  it('offers Favorite / Download / Follow / Share by default', async () => {
     await render(<VideoTile item={item} />);
 
     const ids = mockMenu.lastProps.actions?.map((a) => a.id);
-    expect(ids).toEqual(['favorite', 'download', 'follow']);
+    expect(ids).toEqual(['favorite', 'download', 'follow', 'share']);
     const titles = mockMenu.lastProps.actions?.map((a) => a.title);
-    expect(titles).toEqual(['Favorite', 'Download', 'Follow author']);
+    expect(titles).toEqual(['Favorite', 'Download', 'Follow author', 'Share']);
+  });
+
+  it('nests the two share entries under the Share action', async () => {
+    await render(<VideoTile item={item} />);
+
+    const share = mockMenu.lastProps.actions?.find((a) => a.id === 'share');
+    expect(share?.subactions?.map((a) => [a.id, a.title])).toEqual([
+      [SHARE_TO_APPS, 'Share to apps…'],
+      [SHARE_COPY_LINK, 'Copy link'],
+    ]);
+  });
+
+  it("shares the page link when 'share-to-apps' is dispatched", async () => {
+    await render(<VideoTile item={item} />);
+
+    mockMenu.lastProps.onPressAction?.({ nativeEvent: { event: SHARE_TO_APPS } });
+
+    // Android (this suite's platform): the link travels as the share text.
+    await waitFor(() =>
+      expect(Share.share).toHaveBeenCalledWith({
+        message: 'https://rule34video.com/video/1/s/',
+        title: 'My Video',
+      })
+    );
+  });
+
+  it("copies the page link when 'share-copy-link' is dispatched", async () => {
+    await render(<VideoTile item={item} />);
+
+    mockMenu.lastProps.onPressAction?.({ nativeEvent: { event: SHARE_COPY_LINK } });
+
+    await waitFor(() =>
+      expect(Clipboard.setStringAsync).toHaveBeenCalledWith('https://rule34video.com/video/1/s/')
+    );
+    expect(showMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Link copied', type: 'success' })
+    );
+  });
+
+  it('still shields the popup-dismiss ghost when a share entry was chosen', async () => {
+    const { getByTestId } = await render(<VideoTile item={item} />);
+
+    mockMenu.lastProps.onPressAction?.({ nativeEvent: { event: SHARE_COPY_LINK } });
+    await fireEvent.press(getByTestId('video-tile'));
+
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it('reflects favorited state in the Favorite action', async () => {

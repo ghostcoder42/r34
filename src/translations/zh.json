@@ -148,5 +148,13 @@
     "clear": "清空",
     "cleared": "日志已清空",
     "copy_hint": "长按文字即可选中复制；分享可导出整个日志。"
+  },
+  "share": {
+    "copy_failed": "复制链接失败",
+    "copy_link": "复制链接",
+    "failed": "分享失败",
+    "link_copied": "链接已复制",
+    "title": "分享",
+    "to_apps": "分享到应用…"
   }
 }

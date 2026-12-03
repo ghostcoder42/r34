@@ -1,3 +1,4 @@
+import { MenuView } from '@react-native-menu/menu';
 import { Link, Stack, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import * as React from 'react';
 import { TouchableOpacity, View, useWindowDimensions } from 'react-native';
@@ -11,7 +12,9 @@ import Animated, {
 import { useVideoDetail } from '@/api/video-queries';
 import { GesturePlayer } from '@/components/player/gesture-player';
 import { ActivityIndicator, Button, FocusAwareStatusBar, Text } from '@/components/ui';
+import { Share as ShareIcon } from '@/components/ui/icons';
 import { usePostPlayer } from '@/lib/hooks/use-post-player';
+import { useVideoShare } from '@/lib/hooks/use-video-share';
 import { useTranslate } from '@/lib/i18n';
 import { endVideoOpen } from '@/lib/navigation/open-guard';
 import { artistChipLabel } from '@/lib/r34/artists';
@@ -111,6 +114,26 @@ function FavoriteButton({ data }: { data: VideoDetail }): React.ReactElement {
     >
       <Text className="text-sm">{isFav ? '♥ Favorited' : '♡ Favorite'}</Text>
     </TouchableOpacity>
+  );
+}
+
+/** Share pill: taps open a menu with "Share to apps…" and "Copy link". */
+function ShareButton({ data }: { data: VideoDetail }): React.ReactElement {
+  const share = useVideoShare(data);
+
+  return (
+    <MenuView
+      actions={share.actions}
+      onPressAction={({ nativeEvent }) => share.runAction(nativeEvent.event)}
+    >
+      <View
+        accessibilityRole="button"
+        className="flex-row items-center gap-1.5 rounded-full border border-neutral-300 px-3 py-1.5 dark:border-neutral-700"
+      >
+        <ShareIcon width={16} height={16} />
+        <Text className="text-sm">{share.title}</Text>
+      </View>
+    </MenuView>
   );
 }
 
@@ -291,11 +314,14 @@ export default function Post(): React.ReactElement | null {
         <VideoActionBar data={data} player={player} />
 
         <View className="p-4">
-          <View className="mb-4 flex-row items-start justify-between gap-3">
-            <Text className="flex-1 text-xl font-bold text-neutral-900 dark:text-white">
-              {data.title}
-            </Text>
-            <FavoriteButton data={data} />
+          {/* Title on its own row so it keeps the full width; the action pills
+              sit below it. */}
+          <View className="mb-4">
+            <Text className="text-xl font-bold text-neutral-900 dark:text-white">{data.title}</Text>
+            <View className="mt-3 flex-row flex-wrap items-center gap-4">
+              <FavoriteButton data={data} />
+              <ShareButton data={data} />
+            </View>
           </View>
 
           <View className="mb-6 flex-row flex-wrap items-center gap-4">
