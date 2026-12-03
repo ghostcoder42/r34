@@ -19,6 +19,12 @@ describe('redirectSystemPath', () => {
     ).toBe('/search?q=mai%20shiranui');
   });
 
+  it('hands a site search slug on as the term it was made from', () => {
+    expect(
+      redirectSystemPath({ path: 'https://rule34video.com/search/one-piece/', initial: true })
+    ).toBe('/search?q=one%20piece');
+  });
+
   it('passes non-site URLs through unchanged', () => {
     expect(redirectSystemPath({ path: 'https://example.com/video/1/', initial: false })).toBe(
       'https://example.com/video/1/'

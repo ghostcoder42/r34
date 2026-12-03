@@ -10,6 +10,7 @@ import {
   parseMemberVideoList,
   parseVideoDetail,
   parseVideoList,
+  searchQuerySlug,
 } from './scraper';
 
 const fixturesDir = join(__dirname, '..', '..', '..', '__mocks__', 'fixtures');
@@ -383,15 +384,21 @@ describe('scraper', () => {
       expect(buildListUrl({ page: 2 })).toBe('https://rule34video.com/latest-updates/2/');
     });
 
-    it('builds search URL (page 1 is bare, no /1/)', () => {
+    it('builds search URL as a slug (page 1 is bare, no /1/)', () => {
       expect(buildListUrl({ search: 'test query' })).toBe(
-        'https://rule34video.com/search/test%20query/'
+        'https://rule34video.com/search/test-query/'
       );
     });
 
-    it('returns null for search page >1 (AJAX-only pagination)', () => {
-      expect(buildListUrl({ search: 'test', page: 2 })).toBeNull();
-      expect(buildListUrl({ category: 'straight', page: 2 })).toBeNull();
+    it('builds numbered search and category pages', () => {
+      // Both are real URLs on the site. Treating them as AJAX-only kept every
+      // search and category list down to its first page.
+      expect(buildListUrl({ search: 'test', page: 2 })).toBe(
+        'https://rule34video.com/search/test/2/'
+      );
+      expect(buildListUrl({ category: 'straight', page: 3 })).toBe(
+        'https://rule34video.com/search/straight/3/'
+      );
     });
 
     it('builds model URL', () => {
@@ -415,7 +422,13 @@ describe('scraper', () => {
     });
 
     it('builds category URL via search (site categories are franchises)', () => {
-      expect(buildListUrl({ category: 'ben-10' })).toBe('https://rule34video.com/search/ben-10/');
+      // The category screen passes the display name, as decoded from the
+      // route ("/category/Ben%2010" → "Ben 10"). A slug is not a term — an
+      // incoming /categories/{slug}/ link is decoded first (see site-links).
+      expect(buildListUrl({ category: 'Ben 10' })).toBe('https://rule34video.com/search/ben-10/');
+      expect(buildListUrl({ category: 'One Piece', page: 2 })).toBe(
+        'https://rule34video.com/search/one-piece/2/'
+      );
     });
 
     it('appends the multi-select orientation as ?flag1= on every list URL', () => {
@@ -438,6 +451,28 @@ describe('scraper', () => {
       } finally {
         useOrientationStore.setState({ selectedIds: [] });
       }
+    });
+  });
+
+  describe('searchQuerySlug', () => {
+    // Expected values checked against the live site: each of these URLs
+    // returns results for the term. "%20" in the path — what plain
+    // encodeURIComponent makes of a space — is answered with a 403.
+    it.each([
+      ['One Piece', 'one-piece'],
+      ['  Spaced   Out  ', 'spaced-out'],
+      // A literal dash is written as "--", so "a-b" and "a b" stay distinct.
+      ['a-b', 'a--b'],
+      // Dropped by the site's own search form.
+      ['x?y', 'xy'],
+      // Reserved characters are encoded twice: once by the term, once as a
+      // path segment.
+      ['a&b', 'a%2526b'],
+      ['50%', '50%2525'],
+      ['a+b', 'a%252Bb'],
+    ])('encodes %p as %p', (term, slug) => {
+      expect(searchQuerySlug(term)).toBe(slug);
+      expect(searchQuerySlug(term)).not.toContain('%20');
     });
   });
 

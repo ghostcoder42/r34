@@ -29,7 +29,7 @@ export const useVideos = createInfiniteQuery<
       category: variables.category,
     });
 
-    // null URL => this page has no fetchable address (e.g. search page >1).
+    // null URL => this page has no fetchable address.
     if (!url) {
       return { data: [], nextCursor: undefined };
     }

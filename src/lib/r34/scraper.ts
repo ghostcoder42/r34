@@ -400,6 +400,25 @@ export function parseVideoDetail(html: string, videoId: string, slug: string): V
   };
 }
 
+/**
+ * Encode a search term the way the site's own search form does
+ * (searchQuerySlug in custom.min.js): lowercased, whitespace as "-", a
+ * literal "-" as "--". The site answers "%20" in the path with a 403, so the
+ * usual encodeURIComponent — which produces exactly that — is not an option.
+ */
+export function searchQuerySlug(term: string): string {
+  return encodeURIComponent(
+    term
+      .trim()
+      .toLowerCase()
+      .replace(/-/g, '[dash]')
+      .replace(/\s+/g, '-')
+      .replace(/\?/g, '')
+      .replace(/[%&+#/]/g, encodeURIComponent)
+      .replace(/\[dash\]/g, '--')
+  );
+}
+
 export function buildListUrl(params: {
   page?: number;
   search?: string;
@@ -410,14 +429,13 @@ export function buildListUrl(params: {
 }): string | null {
   const { page = 1, search, model, tags, category, member } = params;
 
-  // The site's search only serves the first page as a real URL (/search/{q}/).
-  // Pagination beyond page 1 is AJAX-only (data-action="ajax" with from_videos
-  // params), so there is no URL we can fetch — return null to stop paging.
   let url: string | null = null;
   if (search || category) {
+    // Numbered pages are real URLs (/search/{q}/2/), verified against the
+    // site: they return the next page's results (the page-2 set differs from
+    // page 1). Only the slug encoding above keeps multi-word terms working.
     const term = search || category;
-    if (page > 1) return null;
-    url = `${BASE_URL}/search/${encodeURIComponent(term as string)}/`;
+    url = `${BASE_URL}/search/${searchQuerySlug(term as string)}/${page > 1 ? `${page}/` : ''}`;
   } else if (model) {
     url = `${BASE_URL}/models/${model}/${page}/`;
   } else if (member) {

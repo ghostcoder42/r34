@@ -38,16 +38,35 @@ export function siteRouteToPath(route: SiteRoute): string {
 }
 
 /**
+ * The term behind a site slug — the last segment of /search/{slug}/ and
+ * /categories/{slug}/. The site writes a term's whitespace as "-" and a
+ * literal dash as "--", and encodes reserved characters once more inside the
+ * (already percent-decoded) path segment. The screens take terms, not slugs:
+ * the search box shows what was searched, and the list URL is encoded from
+ * what it holds.
+ */
+function slugToTerm(slug: string): string {
+  let text = slug;
+  try {
+    text = decodeURIComponent(text);
+  } catch {
+    // Not percent-encoding after all — take the segment as written.
+  }
+  // "--" is a literal dash, a single one the term's whitespace.
+  return text.replace(/--?/g, (dash) => (dash === '--' ? '-' : ' '));
+}
+
+/**
  * Parse a URL and, if it points at the scraped site, return the in-app route
  * for it. Returns null for anything the app can't map (other hosts, schemes,
  * malformed URLs) — callers should ignore such URLs.
  *
  * Known site paths:
  *   /video/{id}/{slug}/            → post detail
- *   /tags/{id}/                    → tag list
+ *   /tags/{id or slug}/            → tag list
  *   /models/{slug}/                → model (artist) list
  *   /members/{id}/                 → member (uploader) list
- *   /search/{term}/                → search screen with the term submitted
+ *   /search/{slug}/                → search screen with the term submitted
  *   /categories/{slug}/            → category list
  *   everything else (/, /latest-updates/…) → home
  */
@@ -90,11 +109,11 @@ export function parseSiteUrl(url: string): SiteRoute | null {
     case 'search':
       // The search screen reads `q` to pre-fill and submit the query.
       return segs[1]
-        ? { pathname: '/search', params: { q: segs[1] } }
+        ? { pathname: '/search', params: { q: slugToTerm(segs[1]) } }
         : { pathname: '/(app)', params: {} };
     case 'categories':
       return segs[1]
-        ? { pathname: '/category/[name]', params: { name: segs[1] } }
+        ? { pathname: '/category/[name]', params: { name: slugToTerm(segs[1]) } }
         : { pathname: '/(app)', params: {} };
     default:
       return { pathname: '/(app)', params: {} };

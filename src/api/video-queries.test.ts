@@ -58,36 +58,39 @@ describe('video-queries', () => {
       context: { pageParam: unknown }
     ) => Promise<Page>;
 
-    it('returns empty result without fetching for search page >1 (AJAX-only)', async () => {
+    it('fetches numbered search pages', async () => {
       const fetchPage = getFetchPage();
-      fetchPage.mockClear();
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list.html'));
 
       const result = await fetcher({ search: 'straight' }, { pageParam: 2 });
 
-      expect(fetchPage).not.toHaveBeenCalled();
-      expect(result).toEqual({ data: [], nextCursor: undefined });
-    });
-
-    it('search page 1 parses results but exposes no nextCursor', async () => {
-      const fetchPage = getFetchPage();
-      fetchPage.mockClear();
-      fetchPage.mockResolvedValueOnce(loadFixture('video-list-search.html'));
-
-      const result = await fetcher({ search: 'zone' }, { pageParam: 1 });
-
-      expect(fetchPage).toHaveBeenCalledTimes(1);
+      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/search/straight/2/');
       expect(result.data.length).toBeGreaterThan(0);
-      expect(result.nextCursor).toBeUndefined();
+      expect(result.nextCursor).toBe(3);
     });
 
-    it('category (search-backed) page 1 returns no nextCursor', async () => {
+    it('offers the next page of a search only while the page links on', async () => {
       const fetchPage = getFetchPage();
-      fetchPage.mockClear();
-      fetchPage.mockResolvedValueOnce(loadFixture('video-list-search.html'));
 
-      const result = await fetcher({ category: 'gay' }, { pageParam: 1 });
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list.html'));
+      expect((await fetcher({ search: 'zone' }, { pageParam: 1 })).nextCursor).toBe(2);
 
-      expect(result.nextCursor).toBeUndefined();
+      // The last page still has videos, but no forward link.
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list-single.html'));
+      const last = await fetcher({ search: 'zone' }, { pageParam: 2 });
+
+      expect(last.data.length).toBeGreaterThan(0);
+      expect(last.nextCursor).toBeUndefined();
+    });
+
+    it('pages through a category (search-backed) under its slug', async () => {
+      const fetchPage = getFetchPage();
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list.html'));
+
+      const result = await fetcher({ category: 'Ben 10' }, { pageParam: 2 });
+
+      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/search/ben-10/2/');
+      expect(result.nextCursor).toBe(3);
     });
   });
 
