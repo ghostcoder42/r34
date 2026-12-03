@@ -1,7 +1,7 @@
 import { MenuView } from '@react-native-menu/menu';
 import { Link, Stack, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import * as React from 'react';
-import { TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { PixelRatio, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { showMessage } from 'react-native-flash-message';
 import Animated, {
   useAnimatedScrollHandler,
@@ -11,6 +11,7 @@ import Animated, {
 
 import { useVideoDetail } from '@/api/video-queries';
 import { GesturePlayer } from '@/components/player/gesture-player';
+import { inlineBandLayout } from '@/components/player/player-shared';
 import { ActivityIndicator, Button, FocusAwareStatusBar, Text } from '@/components/ui';
 import { Share as ShareIcon } from '@/components/ui/icons';
 import { usePostPlayer } from '@/lib/hooks/use-post-player';
@@ -27,6 +28,10 @@ import { useHistoryStore } from '@/lib/stores/history-store';
 
 /** Top offset of the pinned inline player: clears the transparent header (mt-14). */
 const PLAYER_TOP = 56;
+
+/** Tailwind's neutral-900, inline: NativeWind drops bg-* classes on views
+ *  that also carry a style prop. */
+const HEADER_STRIP_BG = '#171717' as const;
 
 /** GesturePlayer fills its animated frame (inline band ↔ fullscreen). */
 const PLAYER_FILL = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } as const;
@@ -233,8 +238,12 @@ export default function Post(): React.ReactElement | null {
   // mode the band tracks scrollY: it sits under the header at rest and slides
   // off the top as the page scrolls, exactly like in-flow content (a fixed
   // band covers ~86% of a landscape tablet, leaving a tiny scrollable strip).
+  // Inline, the band keeps a small gutter on each window edge and is snapped
+  // to whole device pixels; fullscreen stays edge-to-edge.
   const { width } = useWindowDimensions();
-  const inlineHeight = Math.round((width * 9) / 16);
+  const band = inlineBandLayout(width, PixelRatio.get());
+  const inlineHeight = band.height;
+  const bandSide = band.side;
   const fullscreen = player.fullscreen;
 
   const scrollYSV = useSharedValue(0);
@@ -254,13 +263,24 @@ export default function Post(): React.ReactElement | null {
     return {
       position: 'absolute',
       top: 0,
-      left: 0,
-      right: 0,
+      left: bandSide,
+      right: bandSide,
       height: inlineHeight,
       zIndex: 10,
       transform: [{ translateY }],
     };
-  }, [fullscreen, inlineHeight]);
+  }, [fullscreen, inlineHeight, bandSide]);
+
+  // Dark backing for the transparent header once the page scrolls. At rest
+  // the spacer's own strip backs it; scrolled, that strip moves away and the
+  // inset band slides up under the header instead — the white header tint
+  // would look out onto the band's gutters (page background) beside it.
+  const headerBacking = useAnimatedStyle(
+    () => ({
+      opacity: scrollYSV.value > 0 && scrollYSV.value < PLAYER_TOP + inlineHeight ? 1 : 0,
+    }),
+    [inlineHeight]
+  );
 
   if (isPending && !data) {
     return (
@@ -309,7 +329,11 @@ export default function Post(): React.ReactElement | null {
         scrollEventThrottle={16}
       >
         {!player.fullscreen && (
-          <View style={{ height: PLAYER_TOP + inlineHeight }} className="w-full bg-neutral-900" />
+          <View style={{ height: PLAYER_TOP + inlineHeight }}>
+            {/* Reserves the band's room. Only the strip behind the transparent
+                header is dark; it scrolls away with the page. */}
+            <View style={{ height: PLAYER_TOP }} className="w-full bg-neutral-900" />
+          </View>
         )}
         <VideoActionBar data={data} player={player} />
 
@@ -434,6 +458,26 @@ export default function Post(): React.ReactElement | null {
         </View>
       </Animated.ScrollView>
 
+      {/* Header backing (see headerBacking): over the scroll content, under
+          the band. */}
+      {!player.fullscreen && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            {
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              height: PLAYER_TOP,
+              zIndex: 5,
+              backgroundColor: HEADER_STRIP_BG,
+            },
+            headerBacking,
+          ]}
+        />
+      )}
+
       {/* Player surface — scroll-aware inline band or fullscreen overlay. The
           frame carries the animated position; GesturePlayer fills it. */}
       {player.videoSource ? (
@@ -451,8 +495,8 @@ export default function Post(): React.ReactElement | null {
           style={{
             position: 'absolute',
             top: PLAYER_TOP,
-            left: 0,
-            right: 0,
+            left: bandSide,
+            right: bandSide,
             height: inlineHeight,
             zIndex: 10,
           }}
