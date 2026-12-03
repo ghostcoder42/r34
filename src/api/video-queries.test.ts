@@ -14,18 +14,22 @@ jest.mock('@/lib/r34/scraper', () => {
   };
 });
 
+type Page = { data: { id: string }[]; nextCursor?: number };
+
+const getFetchPage = () =>
+  (jest.requireMock('@/lib/r34/scraper') as { fetchPage: jest.Mock }).fetchPage;
+
 describe('video-queries', () => {
   describe('useVideos fetcher', () => {
+    const fetcher = useVideos.fetcher as (
+      vars: unknown,
+      context: { pageParam: unknown }
+    ) => Promise<Page>;
+
     it('fetches and parses video list', async () => {
-      const { fetchPage } = jest.requireMock('@/lib/r34/scraper') as {
-        fetchPage: jest.Mock;
-      };
+      const fetchPage = getFetchPage();
       fetchPage.mockResolvedValueOnce(loadFixture('video-list.html'));
 
-      const fetcher = useVideos.fetcher as (
-        vars: unknown,
-        context: { pageParam: unknown }
-      ) => Promise<unknown>;
       const result = await fetcher({}, { pageParam: 1 });
 
       expect(result).toEqual({
@@ -35,15 +39,9 @@ describe('video-queries', () => {
     });
 
     it('returns undefined nextCursor when no videos', async () => {
-      const { fetchPage } = jest.requireMock('@/lib/r34/scraper') as {
-        fetchPage: jest.Mock;
-      };
+      const fetchPage = getFetchPage();
       fetchPage.mockResolvedValueOnce(loadFixture('empty.html'));
 
-      const fetcher = useVideos.fetcher as (
-        vars: unknown,
-        context: { pageParam: unknown }
-      ) => Promise<unknown>;
       const result = await fetcher({}, { pageParam: 1 });
 
       expect(result).toEqual({
@@ -54,15 +52,14 @@ describe('video-queries', () => {
   });
 
   describe('useVideos fetcher pagination', () => {
+    const fetcher = useVideos.fetcher as (
+      vars: unknown,
+      context: { pageParam: unknown }
+    ) => Promise<Page>;
+
     it('returns empty result without fetching for search page >1 (AJAX-only)', async () => {
-      const { fetchPage } = jest.requireMock('@/lib/r34/scraper') as {
-        fetchPage: jest.Mock;
-      };
+      const fetchPage = getFetchPage();
       fetchPage.mockClear();
-      const fetcher = useVideos.fetcher as (
-        vars: unknown,
-        context: { pageParam: unknown }
-      ) => Promise<unknown>;
 
       const result = await fetcher({ search: 'straight' }, { pageParam: 2 });
 
@@ -71,20 +68,11 @@ describe('video-queries', () => {
     });
 
     it('search page 1 parses results but exposes no nextCursor', async () => {
-      const { fetchPage } = jest.requireMock('@/lib/r34/scraper') as {
-        fetchPage: jest.Mock;
-      };
+      const fetchPage = getFetchPage();
       fetchPage.mockClear();
       fetchPage.mockResolvedValueOnce(loadFixture('video-list-search.html'));
-      const fetcher = useVideos.fetcher as (
-        vars: unknown,
-        context: { pageParam: unknown }
-      ) => Promise<unknown>;
 
-      const result = (await fetcher({ search: 'zone' }, { pageParam: 1 })) as {
-        data: unknown[];
-        nextCursor?: number;
-      };
+      const result = await fetcher({ search: 'zone' }, { pageParam: 1 });
 
       expect(fetchPage).toHaveBeenCalledTimes(1);
       expect(result.data.length).toBeGreaterThan(0);
@@ -92,28 +80,19 @@ describe('video-queries', () => {
     });
 
     it('category (search-backed) page 1 returns no nextCursor', async () => {
-      const { fetchPage } = jest.requireMock('@/lib/r34/scraper') as {
-        fetchPage: jest.Mock;
-      };
+      const fetchPage = getFetchPage();
       fetchPage.mockClear();
       fetchPage.mockResolvedValueOnce(loadFixture('video-list-search.html'));
-      const fetcher = useVideos.fetcher as (
-        vars: unknown,
-        context: { pageParam: unknown }
-      ) => Promise<unknown>;
 
-      const result = (await fetcher({ category: 'gay' }, { pageParam: 1 })) as {
-        nextCursor?: number;
-      };
+      const result = await fetcher({ category: 'gay' }, { pageParam: 1 });
+
       expect(result.nextCursor).toBeUndefined();
     });
   });
 
   describe('useVideoDetail fetcher', () => {
     it('fetches and parses video detail', async () => {
-      const { fetchPage } = jest.requireMock('@/lib/r34/scraper') as {
-        fetchPage: jest.Mock;
-      };
+      const fetchPage = getFetchPage();
       fetchPage.mockResolvedValueOnce(loadFixture('video-detail.html'));
 
       const fetcher = useVideoDetail.fetcher as (vars: unknown) => Promise<unknown>;
@@ -132,16 +111,15 @@ describe('video-queries', () => {
   });
 
   describe('useModelVideos fetcher', () => {
+    const fetcher = useModelVideos.fetcher as (
+      vars: unknown,
+      context: { pageParam: unknown }
+    ) => Promise<Page>;
+
     it('fetches model videos', async () => {
-      const { fetchPage } = jest.requireMock('@/lib/r34/scraper') as {
-        fetchPage: jest.Mock;
-      };
+      const fetchPage = getFetchPage();
       fetchPage.mockResolvedValueOnce(loadFixture('video-list.html'));
 
-      const fetcher = useModelVideos.fetcher as (
-        vars: unknown,
-        context: { pageParam: unknown }
-      ) => Promise<unknown>;
       const result = await fetcher({ modelSlug: 'jackerman' }, { pageParam: 1 });
 
       expect(result).toEqual({
