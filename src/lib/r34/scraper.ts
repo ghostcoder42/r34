@@ -23,6 +23,28 @@ function logNetworkError(err: FetchError): void {
 }
 
 /**
+ * Decode the HTML entities the site emits in titles and attribute values
+ * (quotes arrive as &#34;, for instance). &amp; goes last so a doubly encoded
+ * value is only unwrapped once.
+ */
+function decodeEntities(text: string): string {
+  const fromCodePoint = (digits: string, radix: number, raw: string): string => {
+    const value = Number.parseInt(digits, radix);
+    // Out-of-range code points would throw; leave those entities as written.
+    return value > 0 && value <= 0x10ffff ? String.fromCodePoint(value) : raw;
+  };
+  return text
+    .replace(/&#(\d+);/g, (raw, dec: string) => fromCodePoint(dec, 10, raw))
+    .replace(/&#x([0-9a-f]+);/gi, (raw, hex: string) => fromCodePoint(hex, 16, raw))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&');
+}
+
+/**
  * Fetch a page as text with a desktop UA + timeout. Failures are classified
  * (timeout / Cloudflare block / offline / site-unreachable / …) into
  * `FetchError`s the UI can render specific messages for, and recorded in the
@@ -67,6 +89,18 @@ export async function fetchPage(url: string): Promise<string> {
   }
 }
 
+/**
+ * The screenshot behind a card's <img>. Most cards are lazy-loaded (class
+ * "thumb rd-lz"): src is a placeholder then and data-rd-src the image.
+ * data-original is the older lazy-load markup.
+ */
+function cardThumbnail(cardSource: string): string {
+  const img = cardSource.match(/<img\b[^>]*>/)?.[0] ?? '';
+  const lazy = img.match(/\s(?:data-original|data-rd-src)="([^"]+)"/)?.[1];
+  const src = img.match(/\ssrc="([^"]+)"/)?.[1] ?? '';
+  return lazy || (/^https?:\/\//.test(src) ? src : '');
+}
+
 export function parseVideoList(html: string): VideoListItem[] {
   const videos: VideoListItem[] = [];
   // Anchor on the video link, then extract surrounding fields from a region.
@@ -77,24 +111,33 @@ export function parseVideoList(html: string): VideoListItem[] {
 
   for (const match of html.matchAll(anchorRegex)) {
     const start = match.index ?? 0;
-    const region = html.slice(start, start + 3000);
+    // The region runs to the next `div.item` — the next card's wrapper, or the
+    // pager after the last card. A fixed-length window is not enough: most
+    // cards are longer than the old 3000 chars (up to ~7k), and the trailing
+    // fields (views, rating) would fall outside it.
+    const nextItem = html.indexOf('<div class="item', start + 1);
+    const region = html.slice(start, nextItem < 0 ? start + 8000 : nextItem);
     const pick = (re: RegExp): string | undefined => region.match(re)?.[1]?.trim();
 
-    // The site serves either lazy-load markup (data-original) or a direct src.
-    const thumbnail =
-      pick(/data-original="([^"]+)"/) ||
-      pick(/<img[^>]+src="(https:\/\/rule34video\.com\/contents\/videos_screenshots\/[^"]+)"/);
+    const thumbnail = cardThumbnail(region);
     const preview =
       pick(/<div class="img[^"]*"\s+data-preview="([^"]*)"/) || pick(/data-preview="([^"]*)"/);
     const duration = pick(/<div class="time">([^<]+)<\/div>/);
-    const views = pick(/<div class="views">[\s\S]*?<\/svg>\s*([^<]+?)\s*<\/div>/);
-    const rating = pick(/<div class="rating">[\s\S]*?<\/svg>\s*([^<]+?)\s*<\/div>/);
+    // Views: the class list grew suffixes in the site's redesign ("views
+    // video-views-count …"); the bare form is the older markup. A sibling
+    // "views video-comments-count" div holds the comment count, so the
+    // redesigned markup must be matched on the video-views-count part.
+    const views =
+      pick(
+        /<div class="views[^"]*video-views-count[^"]*"[^>]*>[\s\S]*?<\/svg>\s*([^<]+?)\s*<\/div>/
+      ) || pick(/<div class="views">[\s\S]*?<\/svg>\s*([^<]+?)\s*<\/div>/);
+    const rating = pick(/<div class="rating[^"]*"[^>]*>[\s\S]*?<\/svg>\s*([^<]+?)\s*<\/div>/);
 
     videos.push({
       id: match[1],
       slug: match[2],
-      title: match[3],
-      thumbnail: thumbnail ?? '',
+      title: decodeEntities(match[3]),
+      thumbnail,
       duration: duration ?? '',
       views: views ?? '',
       rating: rating ?? '',
@@ -155,39 +198,56 @@ export function parseVideoDetail(html: string, videoId: string, slug: string): V
 
   // Extract title
   const titleMatch = html.match(/<title>(.*?)<\/title>/);
-  const title = titleMatch ? titleMatch[1].replace(' - Rule34Video', '') : '';
+  const title = titleMatch ? decodeEntities(titleMatch[1]).replace(' - Rule34Video', '') : '';
 
   // Extract thumbnail
   const thumbnail = previewUrlMatch?.[1] || '';
 
-  // Extract duration
-  const durationMatch = html.match(/"icon-clock"><\/i>\s+<span>((?:\d+:?)+)/);
+  // Extract duration / views. The site's redesign replaced the <i class="icon-…">
+  // glyphs with inline SVGs; the icon form is the older markup.
+  const durationMatch =
+    html.match(/custom-time"><use[\s\S]*?<\/svg>\s*<span>((?:\d+:?)+)<\/span>/) ||
+    html.match(/"icon-clock"><\/i>\s+<span>((?:\d+:?)+)/);
   const duration = durationMatch?.[1] || '';
-
-  // Extract views
-  const viewsMatch = html.match(/"icon-eye"><\/i>\s+<span>([ \d]+)/);
-  const views = viewsMatch?.[1]?.trim() || '';
+  const viewsMatch =
+    html.match(/custom-eye"><use[\s\S]*?<\/svg>\s*<span>([^<]+)<\/span>/) ||
+    html.match(/"icon-eye"><\/i>\s+<span>([ \d]+)/);
+  // "4.8K (4,842)" → the exact count, as the icon markup carried it.
+  const viewsText = viewsMatch?.[1]?.trim() ?? '';
+  const views = viewsText.match(/\(([\d,]+)\)/)?.[1] ?? viewsText;
 
   // Extract rating
   const ratingMatch = html.match(/<span class="voters count">(\d+)<\/span>/);
   const rating = ratingMatch?.[1] || '';
 
-  // Extract tags. Site tag URLs are /tags/{id}/ — keep both id (for fetching)
-  // and name (for display).
+  // Extract tags. Tag URLs are slug-based since the site's redesign
+  // (/tags/nami-one-piece/); the older numeric ids (/tags/184/) still redirect
+  // there, so either is taken as the id the app navigates by. The name is kept
+  // for display.
   const tags: { id: string; name: string }[] = [];
   const tagRegex =
-    /<a class="tag_item"\s+href="https:\/\/rule34video\.com\/tags\/(\d+)\/"[^>]*>([^<]+)<\/a>/g;
+    /<a class="tag_item"\s+href="https:\/\/rule34video\.com\/tags\/([^/"]+)\/"[^>]*>([^<]+)<\/a>/g;
 
   for (const match of html.matchAll(tagRegex)) {
-    tags.push({ id: match[1], name: match[2].trim() });
+    tags.push({ id: match[1], name: decodeEntities(match[2].trim()) });
   }
 
-  // Extract categories
+  // Extract categories. The video's own categories are pills inside vote chips
+  // (<a class="item btn_link video_meta_pill" href="…/categories/joi/">
+  // <span>JOI</span></a>). The sidebar's "Top Categories" ranking links the
+  // same path but as ranked items built from nested <div>s, so it is skipped:
+  // a pill (redesigned markup) or a plain-text anchor (older markup) is the
+  // video's own.
   const categories: string[] = [];
-  const categoryRegex = /<a href="[^"]*\/categories\/[^"]*"[^>]*>([^<]+)<\/a>/g;
+  const categoryRegex =
+    /<a\b([^>]*?)href="https:\/\/rule34video\.com\/categories\/[^/"]+\/"([^>]*)>([\s\S]*?)<\/a>/g;
 
   for (const match of html.matchAll(categoryRegex)) {
-    categories.push(match[1].trim());
+    const [_, before, after, inner] = match;
+    const isPill = /\bvideo_meta_pill\b/.test(`${before}${after}`);
+    if (!isPill && inner.includes('<')) continue;
+    const name = decodeEntities((inner.match(/<span[^>]*>([^<]+)<\/span>/)?.[1] ?? inner).trim());
+    if (name && !categories.includes(name)) categories.push(name);
   }
 
   // Extract the uploader (a site member). Anchor on the "Uploaded by" label,
@@ -201,11 +261,13 @@ export function parseVideoDetail(html: string, videoId: string, slug: string): V
   const uploaderMemberId = uploaderMatch?.[1];
   const uploaderInner = uploaderMatch?.[2] ?? '';
   const uploader =
-    uploaderInner.match(/alt="([^"]*)"/)?.[1]?.trim() ||
-    uploaderInner
-      .replace(/<[^>]*>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim() ||
+    decodeEntities(uploaderInner.match(/alt="([^"]*)"/)?.[1]?.trim() || '') ||
+    decodeEntities(
+      uploaderInner
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    ) ||
     undefined;
 
   // Extract artists (site "models"). Each artist is a pill anchor (class
@@ -222,8 +284,10 @@ export function parseVideoDetail(html: string, videoId: string, slug: string): V
     const slug = match[1];
     if (artists.some((a) => a.slug === slug)) continue;
     const name =
-      match[2].match(/<span class="name">\s*([^<]+?)\s*<\/span>/)?.[1]?.trim() ||
-      match[2].match(/alt="([^"]*)"/)?.[1]?.trim() ||
+      decodeEntities(
+        match[2].match(/<span class="name">\s*([^<]+?)\s*<\/span>/)?.[1]?.trim() || ''
+      ) ||
+      decodeEntities(match[2].match(/alt="([^"]*)"/)?.[1]?.trim() || '') ||
       slug;
     artists.push({ name, slug });
   }

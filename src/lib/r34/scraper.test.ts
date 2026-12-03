@@ -14,6 +14,15 @@ const fixturesDir = join(__dirname, '..', '..', '..', '__mocks__', 'fixtures');
 
 const loadFixture = (name: string) => readFileSync(join(fixturesDir, name), 'utf-8');
 
+// The site lazy-loads most cards (class "thumb rd-lz"): src is a 1×1
+// placeholder and data-rd-src carries the screenshot. The fixtures hold the
+// directly loaded first cards of each page; this rewrites them the lazy way.
+const lazilyLoaded = (html: string) =>
+  html.replace(
+    /<img class="thumb" src="([^"]+)"/g,
+    '<img class="thumb rd-lz" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-rd-src="$1"'
+  );
+
 // fetchPage writes each classified failure to the on-disk error log; keep the
 // test suite off the real filesystem.
 jest.mock('@/lib/logs/error-log', () => ({
@@ -101,6 +110,71 @@ describe('scraper', () => {
         expect(v.previewUrl).toMatch(/^https?:\/\//);
       }
     });
+
+    // Snapshot of the site's redesign (Dec 2026). The class lists of the
+    // views / rating divs gained suffixes ("views video-views-count …"), and
+    // most cards are longer than the old 3000-char field window — here the
+    // views div sits past 5000 chars into the card.
+    it('parses redesigned cards, including the fields beyond the old 3000-char window', () => {
+      const html = loadFixture('site-list.html');
+      const videos = parseVideoList(html);
+
+      expect(videos.length).toBe(2);
+      expect(videos[0]).toEqual({
+        id: '4757891',
+        slug: 'sample-video-1',
+        title: 'Sample video 1 "quoted"',
+        thumbnail:
+          'https://rule34video.com/contents/videos_screenshots/4757000/4757891/336x189/3.jpg',
+        duration: '1:01',
+        views: '8.2K',
+        rating: '100% (22)',
+        previewUrl: 'https://rule34video.com/get_file/51/4757891_preview.mp4/',
+      });
+      expect(videos[1]).toEqual(
+        expect.objectContaining({
+          id: '4750229',
+          title: 'Sample video 2',
+          duration: '2:47',
+          views: '5.7K',
+          rating: '100% (7)',
+        })
+      );
+    });
+
+    it('reads the screenshot of a lazy-loaded card from data-rd-src', () => {
+      const eager = loadFixture('site-list.html');
+      const lazy = lazilyLoaded(eager);
+
+      expect(lazy).not.toBe(eager);
+      expect(parseVideoList(lazy)).toEqual(parseVideoList(eager));
+    });
+
+    it('reads the view count, not the comment count shown next to it', () => {
+      // The redesigned card shows "views video-comments-count" before
+      // "views video-views-count"; both class lists start with "views".
+      const html = loadFixture('site-list.html').replace(
+        /<div class="views video-comments-count[^"]*"[^>]*>[\s\S]*?<\/div>/,
+        '<div class="views video-comments-count"><svg></svg>777</div>'
+      );
+
+      expect(parseVideoList(html)[0].views).toBe('8.2K');
+    });
+
+    it("leaves a field empty instead of borrowing the next card's", () => {
+      const html = loadFixture('site-list.html').replace(
+        /<div class="views video-views-count[^"]*"[^>]*>[\s\S]*?<\/div>/,
+        ''
+      );
+      const videos = parseVideoList(html);
+
+      expect(videos[0].views).toBe('');
+      expect(videos[1].views).toBe('5.7K');
+    });
+
+    it('yields nothing from the empty state of a list with no results', () => {
+      expect(parseVideoList(loadFixture('site-list-empty.html'))).toEqual([]);
+    });
   });
 
   describe('parseVideoDetail', () => {
@@ -127,6 +201,33 @@ describe('scraper', () => {
       ]);
       expect(detail.categories).toContain('Test Category');
       expect(detail.description).toBe('A test video description for Starfire.');
+    });
+
+    // Snapshot of a redesigned detail page (Dec 2026). Tags moved to slug
+    // URLs (/tags/tag-1/), categories became image pills, and the duration and
+    // view counts sit behind inline SVG icons — the older patterns read none
+    // of them, so the app's Tags and Categories sections went empty. The
+    // download sheet marks its links with the tag class name too
+    // ("tag_item tag_item_download"); the exact list below pins that only the
+    // video's own chips count.
+    it('reads tags, categories, duration and views from the redesigned page', () => {
+      const html = loadFixture('site-detail.html');
+      const detail = parseVideoDetail(html, '4760039', 'sample-video-1');
+
+      expect(detail.title).toBe('Sample video 1');
+      expect(detail.duration).toBe('19:05');
+      // The abbreviated "4.8K" is displayed, the exact count is in brackets.
+      expect(detail.views).toBe('4,842');
+      expect(detail.tags).toEqual([
+        { id: 'tag-1', name: 'tag 1' },
+        { id: 'tag-2', name: 'tag 2' },
+      ]);
+      expect(detail.categories).toEqual(['Category 1', 'Category 2']);
+      expect(detail.artists).toEqual([{ name: 'Artist 1', slug: 'artist-1' }]);
+      expect(detail.uploader).toBe('Sample Member');
+      expect(detail.uploaderMemberId).toBe('3303081');
+      expect(detail.formats.map((f) => f.quality)).toEqual(['360p', '480p', '720p']);
+      expect(detail.description).toBe('A neutral description of the sample video.');
     });
 
     it('does not treat sidebar "Top Artists" links as video artists', () => {
@@ -214,6 +315,9 @@ describe('scraper', () => {
 
     it('builds tags URL', () => {
       expect(buildListUrl({ tags: '12345' })).toBe('https://rule34video.com/tags/12345/1/');
+      expect(buildListUrl({ tags: 'nami-one-piece', page: 2 })).toBe(
+        'https://rule34video.com/tags/nami-one-piece/2/'
+      );
     });
 
     it('builds member URL (page 1 only; pagination is AJAX-only)', () => {
