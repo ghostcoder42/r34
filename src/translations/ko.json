@@ -116,7 +116,8 @@
   "history": {
     "title": "시청 기록",
     "empty": "시청 기록이 없습니다",
-    "clear_all": "전체 삭제"
+    "clear_all": "전체 삭제",
+    "remove": "시청 기록에서 삭제"
   },
   "following": {
     "title": "팔로잉",

@@ -1,0 +1,176 @@
+import { Dimensions } from 'react-native';
+
+import { useActiveDownloadsStore } from '@/lib/stores/active-downloads-store';
+import { useDownloadedStore } from '@/lib/stores/downloaded-store';
+import { useHistoryStore } from '@/lib/stores/history-store';
+import { act, fireEvent, render } from '@/lib/test-utils';
+
+import Library from './library';
+
+// Captured from the (mocked) MenuView, i.e. the long-press menu of the tile
+// rendered last. Prefixed with `mock` so jest's mock factory can reference it.
+const mockMenu = {
+  lastProps: {} as {
+    actions?: { id: string; title: string }[];
+    onPressAction?: (e: { nativeEvent: { event: string } }) => void;
+  },
+};
+
+jest.mock('@react-native-menu/menu', () => {
+  const React: typeof import('react') = jest.requireActual('react');
+  const MenuView = ({ children, ...props }: { children?: React.ReactNode }) => {
+    mockMenu.lastProps = props as typeof mockMenu.lastProps;
+    return children ?? null;
+  };
+  return { MenuView };
+});
+
+// Renders its items in order — the real list needs native recycling.
+jest.mock('@shopify/flash-list', () => {
+  const React: typeof import('react') = jest.requireActual('react');
+  const FlashList = <T,>({
+    data,
+    renderItem,
+    keyExtractor,
+  }: {
+    data: T[];
+    renderItem: (info: { item: T; index: number; target: string }) => React.ReactElement | null;
+    keyExtractor?: (item: T, index: number) => string;
+  }) => (
+    <>
+      {data.map((item, index) => (
+        <React.Fragment key={keyExtractor?.(item, index) ?? index}>
+          {renderItem({ item, index, target: 'Cell' })}
+        </React.Fragment>
+      ))}
+    </>
+  );
+  return { FlashList };
+});
+
+// Laid out like the real one: the swipe actions are painted under the row.
+jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
+  const React: typeof import('react') = jest.requireActual('react');
+  const ReanimatedSwipeable = React.forwardRef<
+    { close: () => void },
+    { children?: React.ReactNode; renderRightActions?: () => React.ReactNode }
+  >(({ children, renderRightActions }, ref) => {
+    React.useImperativeHandle(ref, () => ({ close: jest.fn() }), []);
+    return (
+      <>
+        {renderRightActions?.()}
+        {children}
+      </>
+    );
+  });
+  return { __esModule: true, default: ReanimatedSwipeable };
+});
+
+jest.mock('expo-router', () => ({
+  // The screen only uses Link with asChild: the child is the pressable.
+  Link: ({ children }: { children?: React.ReactNode }) => children,
+  useRouter: () => ({ push: jest.fn() }),
+}));
+
+jest.mock('expo-image', () => ({ Image: 'Image' }));
+
+jest.mock('@/lib/download/download-video', () => ({
+  downloadVideo: jest.fn(),
+  cancelDownload: jest.fn(),
+  pauseDownload: jest.fn(),
+  retryDownload: jest.fn().mockResolvedValue(true),
+}));
+
+jest.mock('@/lib/hooks/use-download-settings', () => ({
+  useDownloadSettings: () => ({ downloadPath: 'videos' }),
+}));
+
+jest.mock('react-native-flash-message', () => ({ showMessage: jest.fn() }));
+
+const historyItem = (id: string, title: string, viewedAt: number) => ({
+  id,
+  slug: `slug-${id}`,
+  title,
+  thumbnail: '',
+  viewedAt,
+});
+
+beforeEach(() => {
+  useHistoryStore.setState({ history: [] });
+  // hydrate is stubbed out: it would reload the list from (empty) storage.
+  useDownloadedStore.setState({
+    entries: [],
+    downloadedBaseIds: new Set(),
+    loaded: true,
+    hydrate: async () => {},
+  });
+  useActiveDownloadsStore.setState({ tasks: {} });
+});
+
+describe('Library screen', () => {
+  it('opens on the Downloads tab, with the pager on its page', async () => {
+    const { getByTestId } = await render(<Library />);
+
+    // Downloads is the middle of the three pages.
+    expect(getByTestId('library-pager').props.contentOffset).toEqual({
+      x: Dimensions.get('window').width,
+      y: 0,
+    });
+    expect(getByTestId('library-tab-downloads').props.accessibilityState.selected).toBe(true);
+    expect(getByTestId('library-tab-history').props.accessibilityState.selected).toBe(false);
+  });
+
+  it('marks the tapped tab as the selected one', async () => {
+    const { getByTestId } = await render(<Library />);
+
+    await fireEvent.press(getByTestId('library-tab-history'));
+
+    expect(getByTestId('library-tab-history').props.accessibilityState.selected).toBe(true);
+    expect(getByTestId('library-tab-downloads').props.accessibilityState.selected).toBe(false);
+  });
+
+  it("removes a single history entry through the tile's long-press menu", async () => {
+    useHistoryStore.setState({
+      history: [historyItem('1', 'First', 200), historyItem('2', 'Second', 100)],
+    });
+    const { getByText, getByTestId, queryByText } = await render(<Library />);
+
+    await fireEvent.press(getByTestId('library-tab-history'));
+    expect(getByText('First')).toBeTruthy();
+    expect(getByText('Second')).toBeTruthy();
+
+    // The menu captured last belongs to the tile rendered last (Second).
+    const remove = mockMenu.lastProps.actions?.find((a) => a.id === 'remove-history');
+    expect(remove?.title).toBe('Remove from history');
+    // RNTL's act is async: it has to be awaited or its scope leaks into the
+    // tests that follow.
+    await act(async () => {
+      mockMenu.lastProps.onPressAction?.({ nativeEvent: { event: 'remove-history' } });
+    });
+
+    expect(useHistoryStore.getState().history.map((h) => h.id)).toEqual(['1']);
+    expect(getByText('First')).toBeTruthy();
+    expect(queryByText('Second')).toBeNull();
+  });
+
+  it('paints a download row opaque — the swipe action is laid out under it', async () => {
+    useDownloadedStore.setState({
+      entries: [
+        {
+          videoId: '7_720p',
+          title: 'Downloaded',
+          thumbnail: '',
+          uri: 'file:///7.mp4',
+          size: 1024,
+          quality: '720p',
+          downloadedAt: 100,
+        },
+      ],
+      downloadedBaseIds: new Set(['7']),
+    });
+    const { getByTestId } = await render(<Library />);
+
+    // The class lives on the row's view (NativeWind turns it into style).
+    expect(String(getByTestId('download-row').props.className)).toMatch(/\bbg-white\b/);
+  });
+});

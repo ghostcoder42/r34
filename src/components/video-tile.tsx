@@ -7,6 +7,7 @@ import { Image, Pressable, Text, View } from '@/components/ui';
 import { retryDownload } from '@/lib/download/download-video';
 import { useVideoActions } from '@/lib/hooks/use-video-actions';
 import { useVideoShare } from '@/lib/hooks/use-video-share';
+import { useTranslate } from '@/lib/i18n';
 import {
   isGhostTapAfterMenu,
   markMenuInteraction,
@@ -30,6 +31,11 @@ export type TileItem = {
 type Props = {
   item: TileItem;
   children?: React.ReactNode;
+  /**
+   * Adds a destructive "Remove from history" entry to the long-press menu.
+   * Only the watch history passes it; it removes just this one entry.
+   */
+  onRemove?: () => void;
 };
 
 /**
@@ -43,7 +49,8 @@ const suppressPressOnLongPress = () => {};
  * A responsive video tile used by the home/search/library/favorites grids.
  * Fills its FlashList cell width and keeps a 16:9 thumbnail. Short-tap opens
  * the video detail; long-press opens a native context menu
- * (favorite / download / follow author / share). The two gestures are mutually
+ * (favorite / download / follow author / share, plus "remove from history"
+ * where the caller offers it). The two gestures are mutually
  * exclusive: long-press never triggers navigation.
  *
  * The menu is opened by MenuView's own native gesture (shouldOpenOnLongPress):
@@ -54,10 +61,11 @@ const suppressPressOnLongPress = () => {};
  * closes). Mutual exclusivity comes from attaching an onLongPress handler on
  * Android, which makes RN suppress onPress for that gesture.
  */
-function VideoTileImpl({ item, children }: Props): React.ReactElement {
+function VideoTileImpl({ item, children, onRemove }: Props): React.ReactElement {
   const { isFavorite, isDownloaded, isActive, toggleFavorite, toggleDownload, toggleFollow } =
     useVideoActions(item);
   const share = useVideoShare(item);
+  const t = useTranslate();
   const active = useActiveDownload(item.id);
   const router = useRouter();
 
@@ -82,6 +90,10 @@ function VideoTileImpl({ item, children }: Props): React.ReactElement {
       }
       case 'follow': {
         void toggleFollow();
+        break;
+      }
+      case 'remove-history': {
+        onRemove?.();
         break;
       }
     }
@@ -111,6 +123,10 @@ function VideoTileImpl({ item, children }: Props): React.ReactElement {
     },
     { id: 'follow', title: 'Follow author' },
     { id: 'share', title: share.title, subactions: share.actions },
+    // Destructive entries go last.
+    ...(onRemove
+      ? [{ id: 'remove-history', title: t('history.remove'), attributes: { destructive: true } }]
+      : []),
   ];
 
   const openDetail = () => {
