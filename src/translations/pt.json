@@ -148,5 +148,13 @@
     "clear": "Limpar",
     "cleared": "Registro limpo",
     "copy_hint": "Toque e segure o texto para selecionar e copiar; Compartilhar envia o registro inteiro."
+  },
+  "share": {
+    "copy_failed": "Não foi possível copiar o link",
+    "copy_link": "Copiar link",
+    "failed": "Não foi possível compartilhar",
+    "link_copied": "Link copiado",
+    "title": "Compartilhar",
+    "to_apps": "Compartilhar em apps…"
   }
 }

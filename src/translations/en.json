@@ -148,5 +148,13 @@
     "clear": "Clear",
     "cleared": "Log cleared",
     "copy_hint": "Long-press the text to select and copy; Share sends the whole log."
+  },
+  "share": {
+    "copy_failed": "Couldn't copy the link",
+    "copy_link": "Copy link",
+    "failed": "Couldn't share",
+    "link_copied": "Link copied",
+    "title": "Share",
+    "to_apps": "Share to apps…"
   }
 }
