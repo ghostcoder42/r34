@@ -6,6 +6,7 @@ import { Platform } from 'react-native';
 import { Image, Pressable, Text, View } from '@/components/ui';
 import { retryDownload } from '@/lib/download/download-video';
 import { useVideoActions } from '@/lib/hooks/use-video-actions';
+import { useVideoShare } from '@/lib/hooks/use-video-share';
 import {
   isGhostTapAfterMenu,
   markMenuInteraction,
@@ -42,7 +43,7 @@ const suppressPressOnLongPress = () => {};
  * A responsive video tile used by the home/search/library/favorites grids.
  * Fills its FlashList cell width and keeps a 16:9 thumbnail. Short-tap opens
  * the video detail; long-press opens a native context menu
- * (favorite / download / follow author). The two gestures are mutually
+ * (favorite / download / follow author / share). The two gestures are mutually
  * exclusive: long-press never triggers navigation.
  *
  * The menu is opened by MenuView's own native gesture (shouldOpenOnLongPress):
@@ -56,11 +57,14 @@ const suppressPressOnLongPress = () => {};
 function VideoTileImpl({ item, children }: Props): React.ReactElement {
   const { isFavorite, isDownloaded, isActive, toggleFavorite, toggleDownload, toggleFollow } =
     useVideoActions(item);
+  const share = useVideoShare(item);
   const active = useActiveDownload(item.id);
   const router = useRouter();
 
   const handleAction = ({ nativeEvent }: { nativeEvent: { event: string } }) => {
     markMenuInteraction();
+    // Entries of the "Share" submenu are dispatched here as well.
+    if (share.runAction(nativeEvent.event)) return;
     switch (nativeEvent.event) {
       case 'favorite': {
         toggleFavorite();
@@ -106,6 +110,7 @@ function VideoTileImpl({ item, children }: Props): React.ReactElement {
           : undefined,
     },
     { id: 'follow', title: 'Follow author' },
+    { id: 'share', title: share.title, subactions: share.actions },
   ];
 
   const openDetail = () => {
