@@ -26,6 +26,26 @@ const mockPlayer = {
   pause: jest.fn(),
 };
 
+// Captured from the (mocked) MenuView so tests can drive the Share pill's menu.
+// Prefixed with `mock` so jest's mock factory hoisting can reference it.
+const mockMenu = {
+  lastProps: {} as {
+    actions?: { id?: string; title: string }[];
+    onPressAction?: (e: { nativeEvent: { event: string } }) => void;
+  },
+};
+
+jest.mock('@react-native-menu/menu', () => {
+  const React: typeof import('react') = jest.requireActual('react');
+  const MenuView = ({ children, ...props }: { children?: React.ReactNode }) => {
+    mockMenu.lastProps = props as typeof mockMenu.lastProps;
+    return children ?? null;
+  };
+  return { MenuView };
+});
+
+jest.mock('react-native-flash-message', () => ({ showMessage: jest.fn() }));
+
 jest.mock('expo-video', () => ({
   VideoView: () => null,
   useVideoPlayer: jest.fn((_source: string, setup?: (p: typeof mockPlayer) => void) => {
@@ -99,12 +119,21 @@ jest.mock('@/lib/hooks', () => ({
   }),
 }));
 
+import * as Clipboard from 'expo-clipboard';
+import { Share } from 'react-native';
+
+import { SHARE_COPY_LINK, SHARE_TO_APPS } from '@/lib/hooks/use-video-share';
 import { useDownloadedStore } from '@/lib/stores/downloaded-store';
 import { useFavoritesStore } from '@/lib/stores/favorites-store';
 import { useHistoryStore } from '@/lib/stores/history-store';
-import { cleanup, render } from '@/lib/test-utils';
+import { cleanup, render, screen, waitFor } from '@/lib/test-utils';
 
 import Post from './[id]';
+
+// Stubbed once for the whole file: the system share sheet must not open here.
+jest
+  .spyOn(Share, 'share')
+  .mockResolvedValue({ action: 'dismissedAction', activityType: undefined });
 
 // Drive the focus lifecycle like expo-router does: focusing runs every
 // registered effect body, blurring runs (only) the cleanups they returned.
@@ -187,5 +216,38 @@ describe('Post screen — pause on blur', () => {
     });
 
     expect(() => blur()).not.toThrow();
+  });
+});
+
+describe('Post screen — share', () => {
+  const PAGE_URL = 'https://rule34video.com/video/v1/my-video/';
+
+  it('offers "Share to apps…" and "Copy link" from the Share pill', async () => {
+    await render(<Post />);
+
+    expect(screen.getByText('Share')).toBeTruthy();
+    expect(mockMenu.lastProps.actions?.map((a) => [a.id, a.title])).toEqual([
+      [SHARE_TO_APPS, 'Share to apps…'],
+      [SHARE_COPY_LINK, 'Copy link'],
+    ]);
+  });
+
+  it("hands the page link to the system share sheet for 'share-to-apps'", async () => {
+    await render(<Post />);
+
+    mockMenu.lastProps.onPressAction?.({ nativeEvent: { event: SHARE_TO_APPS } });
+
+    // iOS (jest's default platform): the link goes out as a URL object.
+    await waitFor(() =>
+      expect(Share.share).toHaveBeenCalledWith({ url: PAGE_URL }, { subject: 'Test Video' })
+    );
+  });
+
+  it("copies the page link to the clipboard for 'share-copy-link'", async () => {
+    await render(<Post />);
+
+    mockMenu.lastProps.onPressAction?.({ nativeEvent: { event: SHARE_COPY_LINK } });
+
+    await waitFor(() => expect(Clipboard.setStringAsync).toHaveBeenCalledWith(PAGE_URL));
   });
 });
