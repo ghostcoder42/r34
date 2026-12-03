@@ -28,11 +28,33 @@ describe('r34Client', () => {
       expect(result.data[0]).toEqual(expect.objectContaining({ id: '3064849' }));
     });
 
-    it('encodes the query', async () => {
+    it('encodes the query the way the site does', async () => {
       fetchPage.mockResolvedValueOnce(loadFixture('video-list-search.html'));
       await r34Client.search({ query: 'big breasts' });
 
-      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/search/big%20breasts/');
+      // A dash, not "%20": the site answers that with a 403.
+      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/search/big-breasts/');
+    });
+
+    it('fetches numbered pages', async () => {
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list.html'));
+      const result = await r34Client.search({ query: 'zone', page: 2 });
+
+      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/search/zone/2/');
+      expect(result.nextCursor).toBe(3);
+    });
+
+    // The site's pager replaces its forward link on the last page; the lists
+    // used to run one page past their end and surface a 404.
+    it.each([
+      ['a page that links on', 'site-list.html', 2],
+      ['the last page', 'site-list-single.html', undefined],
+    ])('offers the next page only on %s', async (_name, fixture, nextCursor) => {
+      const page = loadFixture(fixture);
+      fetchPage.mockResolvedValueOnce(page).mockResolvedValueOnce(page);
+
+      expect((await r34Client.search({ query: 'zone' })).nextCursor).toBe(nextCursor);
+      expect((await r34Client.getByTag({ tag: '12345' })).nextCursor).toBe(nextCursor);
     });
   });
 

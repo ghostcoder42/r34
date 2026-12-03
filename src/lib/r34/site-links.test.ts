@@ -1,4 +1,38 @@
+import { buildListUrl } from './scraper';
 import { parseSiteUrl, siteRouteToPath } from './site-links';
+
+// Search and category lists are fetched from /search/{slug}/, encoded from
+// the term a screen holds. A slug is not a term: encoding one again turns its
+// dashes into literal dashes ("one-piece" → "one--piece"), which the site
+// answers with a different result list. So an incoming link has to arrive on
+// the screen as the term.
+describe('incoming search and category links', () => {
+  // Each is a URL the live site answers with results for the term shown.
+  it.each([
+    ['https://rule34video.com/search/one-piece/', 'one piece'],
+    ['https://rule34video.com/search/a--b/', 'a-b'],
+    ['https://rule34video.com/search/a%2526b/', 'a&b'],
+    ['https://rule34video.com/search/50%2525/', '50%'],
+    ['https://rule34video.com/search/a%252Bb/', 'a+b'],
+  ])('searches %s for %p', (url, term) => {
+    const q = parseSiteUrl(url)?.params.q;
+
+    expect(q).toBe(term);
+    expect(buildListUrl({ search: q })).toBe(url);
+  });
+
+  it('lists a category link under the same search as its display name', () => {
+    // The video page navigates by display name ("One Piece"), an incoming
+    // link by slug; both have to end up on the same list URL.
+    const name = parseSiteUrl('https://rule34video.com/categories/one-piece/')?.params.name;
+
+    expect(name).toBe('one piece');
+    expect(buildListUrl({ category: name })).toBe('https://rule34video.com/search/one-piece/');
+    expect(buildListUrl({ category: 'One Piece' })).toBe(
+      'https://rule34video.com/search/one-piece/'
+    );
+  });
+});
 
 describe('parseSiteUrl', () => {
   it.each([
@@ -70,6 +104,23 @@ describe('parseSiteUrl', () => {
     expect(parseSiteUrl('https://rule34video.com/search/mai%20shiranui/')).toEqual({
       pathname: '/search',
       params: { q: 'mai shiranui' },
+    });
+  });
+
+  // A site slug writes a term's whitespace as "-" and a literal dash as "--";
+  // reserved characters are encoded once more inside the segment.
+  it.each([
+    ['https://rule34video.com/search/one-piece/', 'one piece'],
+    ['https://rule34video.com/search/a--b/', 'a-b'],
+    ['https://rule34video.com/search/a%2526b/', 'a&b'],
+  ])('decodes the slug of %s into the term %p', (url, term) => {
+    expect(parseSiteUrl(url)).toEqual({ pathname: '/search', params: { q: term } });
+  });
+
+  it('decodes a category slug into its name', () => {
+    expect(parseSiteUrl('https://rule34video.com/categories/one-piece/')).toEqual({
+      pathname: '/category/[name]',
+      params: { name: 'one piece' },
     });
   });
 

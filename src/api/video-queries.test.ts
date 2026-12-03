@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { useModelVideos, useVideoDetail, useVideos } from './video-queries';
+import { useMemberVideos, useModelVideos, useVideoDetail, useVideos } from './video-queries';
 
 const fixturesDir = join(__dirname, '..', '..', '__mocks__', 'fixtures');
 const loadFixture = (name: string) => readFileSync(join(fixturesDir, name), 'utf-8');
@@ -14,36 +14,35 @@ jest.mock('@/lib/r34/scraper', () => {
   };
 });
 
+type Page = { data: { id: string }[]; nextCursor?: number };
+
+const getFetchPage = () =>
+  (jest.requireMock('@/lib/r34/scraper') as { fetchPage: jest.Mock }).fetchPage;
+
 describe('video-queries', () => {
   describe('useVideos fetcher', () => {
-    it('fetches and parses video list', async () => {
-      const { fetchPage } = jest.requireMock('@/lib/r34/scraper') as {
-        fetchPage: jest.Mock;
-      };
-      fetchPage.mockResolvedValueOnce(loadFixture('video-list.html'));
+    const fetcher = useVideos.fetcher as (
+      vars: unknown,
+      context: { pageParam: unknown }
+    ) => Promise<Page>;
 
-      const fetcher = useVideos.fetcher as (
-        vars: unknown,
-        context: { pageParam: unknown }
-      ) => Promise<unknown>;
+    it('fetches and parses video list', async () => {
+      const fetchPage = getFetchPage();
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list.html'));
+
       const result = await fetcher({}, { pageParam: 1 });
 
+      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/');
       expect(result).toEqual({
-        data: expect.arrayContaining([expect.objectContaining({ id: '4406161' })]),
+        data: expect.arrayContaining([expect.objectContaining({ id: '4757891' })]),
         nextCursor: 2,
       });
     });
 
     it('returns undefined nextCursor when no videos', async () => {
-      const { fetchPage } = jest.requireMock('@/lib/r34/scraper') as {
-        fetchPage: jest.Mock;
-      };
+      const fetchPage = getFetchPage();
       fetchPage.mockResolvedValueOnce(loadFixture('empty.html'));
 
-      const fetcher = useVideos.fetcher as (
-        vars: unknown,
-        context: { pageParam: unknown }
-      ) => Promise<unknown>;
       const result = await fetcher({}, { pageParam: 1 });
 
       expect(result).toEqual({
@@ -54,66 +53,50 @@ describe('video-queries', () => {
   });
 
   describe('useVideos fetcher pagination', () => {
-    it('returns empty result without fetching for search page >1 (AJAX-only)', async () => {
-      const { fetchPage } = jest.requireMock('@/lib/r34/scraper') as {
-        fetchPage: jest.Mock;
-      };
-      fetchPage.mockClear();
-      const fetcher = useVideos.fetcher as (
-        vars: unknown,
-        context: { pageParam: unknown }
-      ) => Promise<unknown>;
+    const fetcher = useVideos.fetcher as (
+      vars: unknown,
+      context: { pageParam: unknown }
+    ) => Promise<Page>;
+
+    it('fetches numbered search pages', async () => {
+      const fetchPage = getFetchPage();
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list.html'));
 
       const result = await fetcher({ search: 'straight' }, { pageParam: 2 });
 
-      expect(fetchPage).not.toHaveBeenCalled();
-      expect(result).toEqual({ data: [], nextCursor: undefined });
-    });
-
-    it('search page 1 parses results but exposes no nextCursor', async () => {
-      const { fetchPage } = jest.requireMock('@/lib/r34/scraper') as {
-        fetchPage: jest.Mock;
-      };
-      fetchPage.mockClear();
-      fetchPage.mockResolvedValueOnce(loadFixture('video-list-search.html'));
-      const fetcher = useVideos.fetcher as (
-        vars: unknown,
-        context: { pageParam: unknown }
-      ) => Promise<unknown>;
-
-      const result = (await fetcher({ search: 'zone' }, { pageParam: 1 })) as {
-        data: unknown[];
-        nextCursor?: number;
-      };
-
-      expect(fetchPage).toHaveBeenCalledTimes(1);
+      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/search/straight/2/');
       expect(result.data.length).toBeGreaterThan(0);
-      expect(result.nextCursor).toBeUndefined();
+      expect(result.nextCursor).toBe(3);
     });
 
-    it('category (search-backed) page 1 returns no nextCursor', async () => {
-      const { fetchPage } = jest.requireMock('@/lib/r34/scraper') as {
-        fetchPage: jest.Mock;
-      };
-      fetchPage.mockClear();
-      fetchPage.mockResolvedValueOnce(loadFixture('video-list-search.html'));
-      const fetcher = useVideos.fetcher as (
-        vars: unknown,
-        context: { pageParam: unknown }
-      ) => Promise<unknown>;
+    it('offers the next page of a search only while the page links on', async () => {
+      const fetchPage = getFetchPage();
 
-      const result = (await fetcher({ category: 'gay' }, { pageParam: 1 })) as {
-        nextCursor?: number;
-      };
-      expect(result.nextCursor).toBeUndefined();
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list.html'));
+      expect((await fetcher({ search: 'zone' }, { pageParam: 1 })).nextCursor).toBe(2);
+
+      // The last page still has videos, but no forward link.
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list-single.html'));
+      const last = await fetcher({ search: 'zone' }, { pageParam: 2 });
+
+      expect(last.data.length).toBeGreaterThan(0);
+      expect(last.nextCursor).toBeUndefined();
+    });
+
+    it('pages through a category (search-backed) under its slug', async () => {
+      const fetchPage = getFetchPage();
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list.html'));
+
+      const result = await fetcher({ category: 'Ben 10' }, { pageParam: 2 });
+
+      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/search/ben-10/2/');
+      expect(result.nextCursor).toBe(3);
     });
   });
 
   describe('useVideoDetail fetcher', () => {
     it('fetches and parses video detail', async () => {
-      const { fetchPage } = jest.requireMock('@/lib/r34/scraper') as {
-        fetchPage: jest.Mock;
-      };
+      const fetchPage = getFetchPage();
       fetchPage.mockResolvedValueOnce(loadFixture('video-detail.html'));
 
       const fetcher = useVideoDetail.fetcher as (vars: unknown) => Promise<unknown>;
@@ -132,22 +115,70 @@ describe('video-queries', () => {
   });
 
   describe('useModelVideos fetcher', () => {
-    it('fetches model videos', async () => {
-      const { fetchPage } = jest.requireMock('@/lib/r34/scraper') as {
-        fetchPage: jest.Mock;
-      };
-      fetchPage.mockResolvedValueOnce(loadFixture('video-list.html'));
+    const fetcher = useModelVideos.fetcher as (
+      vars: unknown,
+      context: { pageParam: unknown }
+    ) => Promise<Page>;
 
-      const fetcher = useModelVideos.fetcher as (
-        vars: unknown,
-        context: { pageParam: unknown }
-      ) => Promise<unknown>;
+    it('fetches model videos', async () => {
+      const fetchPage = getFetchPage();
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list.html'));
+
       const result = await fetcher({ modelSlug: 'jackerman' }, { pageParam: 1 });
 
+      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/models/jackerman/1/');
       expect(result).toEqual({
-        data: expect.arrayContaining([expect.objectContaining({ id: '4406161' })]),
+        data: expect.arrayContaining([expect.objectContaining({ id: '4757891' })]),
         nextCursor: 2,
       });
+    });
+
+    it('stops after the last page', async () => {
+      const fetchPage = getFetchPage();
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list-single.html'));
+
+      const result = await fetcher({ modelSlug: 'jackerman' }, { pageParam: 2 });
+
+      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/models/jackerman/2/');
+      expect(result.data.length).toBeGreaterThan(0);
+      expect(result.nextCursor).toBeUndefined();
+    });
+  });
+
+  describe('useMemberVideos fetcher', () => {
+    const fetcher = useMemberVideos.fetcher as (
+      vars: unknown,
+      context: { pageParam: unknown }
+    ) => Promise<Page>;
+
+    it("fetches a member's uploaded videos from their profile page", async () => {
+      const fetchPage = getFetchPage();
+      fetchPage.mockResolvedValueOnce(loadFixture('site-member.html'));
+
+      const result = await fetcher({ memberId: '26564' }, { pageParam: 1 });
+
+      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/members/26564/');
+      expect(result).toEqual({
+        // Only the uploads: the profile also lists the member's favourites.
+        data: [
+          expect.objectContaining({ id: '4759547' }),
+          expect.objectContaining({ id: '4759529' }),
+        ],
+        nextCursor: 2,
+      });
+    });
+
+    it('pages with ?from_videos=N and stops after the last uploads page', async () => {
+      const fetchPage = getFetchPage();
+      fetchPage.mockResolvedValueOnce(loadFixture('site-member-last.html'));
+
+      const result = await fetcher({ memberId: '26564' }, { pageParam: 121 });
+
+      expect(fetchPage).toHaveBeenCalledWith(
+        'https://rule34video.com/members/26564/?from_videos=121'
+      );
+      expect(result.data.map((v) => v.id)).toEqual(['3055385']);
+      expect(result.nextCursor).toBeUndefined();
     });
   });
 });

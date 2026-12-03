@@ -6,13 +6,25 @@ import {
   buildListUrl,
   buildVideoUrl,
   fetchPage,
+  hasNextListPage,
+  parseMemberVideoList,
   parseVideoDetail,
   parseVideoList,
+  searchQuerySlug,
 } from './scraper';
 
 const fixturesDir = join(__dirname, '..', '..', '..', '__mocks__', 'fixtures');
 
 const loadFixture = (name: string) => readFileSync(join(fixturesDir, name), 'utf-8');
+
+// The site lazy-loads most cards (class "thumb rd-lz"): src is a 1×1
+// placeholder and data-rd-src carries the screenshot. The fixtures hold the
+// directly loaded first cards of each page; this rewrites them the lazy way.
+const lazilyLoaded = (html: string) =>
+  html.replace(
+    /<img class="thumb" src="([^"]+)"/g,
+    '<img class="thumb rd-lz" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-rd-src="$1"'
+  );
 
 // fetchPage writes each classified failure to the on-disk error log; keep the
 // test suite off the real filesystem.
@@ -101,6 +113,156 @@ describe('scraper', () => {
         expect(v.previewUrl).toMatch(/^https?:\/\//);
       }
     });
+
+    // Snapshot of the site's redesign (Dec 2026). The class lists of the
+    // views / rating divs gained suffixes ("views video-views-count …"), and
+    // most cards are longer than the old 3000-char field window — here the
+    // views div sits past 5000 chars into the card.
+    it('parses redesigned cards, including the fields beyond the old 3000-char window', () => {
+      const html = loadFixture('site-list.html');
+      const videos = parseVideoList(html);
+
+      expect(videos.length).toBe(2);
+      expect(videos[0]).toEqual({
+        id: '4757891',
+        slug: 'sample-video-1',
+        title: 'Sample video 1 "quoted"',
+        thumbnail:
+          'https://rule34video.com/contents/videos_screenshots/4757000/4757891/336x189/3.jpg',
+        duration: '1:01',
+        views: '8.2K',
+        rating: '100% (22)',
+        previewUrl: 'https://rule34video.com/get_file/51/4757891_preview.mp4/',
+      });
+      expect(videos[1]).toEqual(
+        expect.objectContaining({
+          id: '4750229',
+          title: 'Sample video 2',
+          duration: '2:47',
+          views: '5.7K',
+          rating: '100% (7)',
+        })
+      );
+    });
+
+    it('reads the screenshot of a lazy-loaded card from data-rd-src', () => {
+      const eager = loadFixture('site-list.html');
+      const lazy = lazilyLoaded(eager);
+
+      expect(lazy).not.toBe(eager);
+      expect(parseVideoList(lazy)).toEqual(parseVideoList(eager));
+    });
+
+    it('reads the view count, not the comment count shown next to it', () => {
+      // The redesigned card shows "views video-comments-count" before
+      // "views video-views-count"; both class lists start with "views".
+      const html = loadFixture('site-list.html').replace(
+        /<div class="views video-comments-count[^"]*"[^>]*>[\s\S]*?<\/div>/,
+        '<div class="views video-comments-count"><svg></svg>777</div>'
+      );
+
+      expect(parseVideoList(html)[0].views).toBe('8.2K');
+    });
+
+    it("leaves a field empty instead of borrowing the next card's", () => {
+      const html = loadFixture('site-list.html').replace(
+        /<div class="views video-views-count[^"]*"[^>]*>[\s\S]*?<\/div>/,
+        ''
+      );
+      const videos = parseVideoList(html);
+
+      expect(videos[0].views).toBe('');
+      expect(videos[1].views).toBe('5.7K');
+    });
+
+    it('yields nothing from the empty state of a list with no results', () => {
+      expect(parseVideoList(loadFixture('site-list-empty.html'))).toEqual([]);
+    });
+  });
+
+  describe('hasNextListPage', () => {
+    it('is true only while the page links on to a further page', () => {
+      expect(hasNextListPage(loadFixture('site-list.html'))).toBe(true);
+      expect(hasNextListPage(loadFixture('site-list-single.html'))).toBe(false);
+      expect(hasNextListPage(loadFixture('site-list-empty.html'))).toBe(false);
+    });
+
+    it('ignores the word "next" outside a link and a disabled forward link', () => {
+      // Every page passed the old "html includes 'next'" test, so each list
+      // went on to request a page past its end (a 404).
+      expect(hasNextListPage('<div class="fs-empty">No results — try the next page</div>')).toBe(
+        false
+      );
+      expect(hasNextListPage('<span class="is-off" aria-disabled="true">Next ›</span>')).toBe(
+        false
+      );
+      expect(hasNextListPage('<a href="?from_videos=2" rel="next">Next ›</a>')).toBe(true);
+    });
+  });
+
+  describe('parseMemberVideoList', () => {
+    it("reads the member's uploaded videos from their profile page", () => {
+      const page = parseMemberVideoList(loadFixture('site-member.html'));
+
+      expect(page.videos.length).toBe(2);
+      expect(page.videos[0]).toEqual({
+        id: '4759547',
+        slug: 'sample-video-1',
+        title: 'Sample video 1',
+        thumbnail:
+          'https://rule34video.com/contents/videos_screenshots/4759000/4759547/336x189/3.jpg',
+        duration: '2:11',
+        views: '27K',
+        rating: '100%',
+        previewUrl: 'https://rule34video.com/get_file/51/4759547_preview.mp4/',
+      });
+      expect(page.videos[1]).toEqual(
+        expect.objectContaining({ id: '4759529', duration: '0:20', views: '9.0K' })
+      );
+      expect(page.hasNextPage).toBe(true);
+    });
+
+    it('is the only parser that reads a profile page', () => {
+      // Author pages came up empty because the generic list parser looks
+      // for the `a.th` anchors of search/tag lists; profile cards are divs.
+      expect(parseVideoList(loadFixture('site-member.html'))).toEqual([]);
+    });
+
+    it("reads the lazy-loaded cards' screenshots from data-rd-src", () => {
+      // On a live profile the first four cards load directly, the rest lazily.
+      const eager = loadFixture('site-member.html');
+
+      expect(parseMemberVideoList(lazilyLoaded(eager))).toEqual(parseMemberVideoList(eager));
+    });
+
+    it("leaves out the member's favourites stacked under the uploads", () => {
+      const html = loadFixture('site-member.html');
+      const favouriteId = html.match(
+        /id="list_videos_favourite_videos_items"[\s\S]*?data-id="(\d+)"/
+      )?.[1];
+
+      // The fixture does carry another member's video in that second list…
+      expect(favouriteId).toBeTruthy();
+      // …which must not be passed off as this member's upload.
+      expect(parseMemberVideoList(html).videos.map((v) => v.id)).not.toContain(favouriteId);
+    });
+
+    it('stops on the last uploads page although the favourites pager links on', () => {
+      const html = loadFixture('site-member-last.html');
+      expect(html).toContain('rel="next"'); // only the favourites list's pager by now
+
+      const page = parseMemberVideoList(html);
+
+      expect(page.videos.map((v) => v.id)).toEqual(['3055385']);
+      expect(page.hasNextPage).toBe(false);
+    });
+
+    it('yields nothing from a page without the uploaded-videos block', () => {
+      expect(parseMemberVideoList(loadFixture('site-list.html'))).toEqual({
+        videos: [],
+        hasNextPage: false,
+      });
+    });
   });
 
   describe('parseVideoDetail', () => {
@@ -127,6 +289,33 @@ describe('scraper', () => {
       ]);
       expect(detail.categories).toContain('Test Category');
       expect(detail.description).toBe('A test video description for Starfire.');
+    });
+
+    // Snapshot of a redesigned detail page (Dec 2026). Tags moved to slug
+    // URLs (/tags/tag-1/), categories became image pills, and the duration and
+    // view counts sit behind inline SVG icons — the older patterns read none
+    // of them, so the app's Tags and Categories sections went empty. The
+    // download sheet marks its links with the tag class name too
+    // ("tag_item tag_item_download"); the exact list below pins that only the
+    // video's own chips count.
+    it('reads tags, categories, duration and views from the redesigned page', () => {
+      const html = loadFixture('site-detail.html');
+      const detail = parseVideoDetail(html, '4760039', 'sample-video-1');
+
+      expect(detail.title).toBe('Sample video 1');
+      expect(detail.duration).toBe('19:05');
+      // The abbreviated "4.8K" is displayed, the exact count is in brackets.
+      expect(detail.views).toBe('4,842');
+      expect(detail.tags).toEqual([
+        { id: 'tag-1', name: 'tag 1' },
+        { id: 'tag-2', name: 'tag 2' },
+      ]);
+      expect(detail.categories).toEqual(['Category 1', 'Category 2']);
+      expect(detail.artists).toEqual([{ name: 'Artist 1', slug: 'artist-1' }]);
+      expect(detail.uploader).toBe('Sample Member');
+      expect(detail.uploaderMemberId).toBe('3303081');
+      expect(detail.formats.map((f) => f.quality)).toEqual(['360p', '480p', '720p']);
+      expect(detail.description).toBe('A neutral description of the sample video.');
     });
 
     it('does not treat sidebar "Top Artists" links as video artists', () => {
@@ -195,15 +384,21 @@ describe('scraper', () => {
       expect(buildListUrl({ page: 2 })).toBe('https://rule34video.com/latest-updates/2/');
     });
 
-    it('builds search URL (page 1 is bare, no /1/)', () => {
+    it('builds search URL as a slug (page 1 is bare, no /1/)', () => {
       expect(buildListUrl({ search: 'test query' })).toBe(
-        'https://rule34video.com/search/test%20query/'
+        'https://rule34video.com/search/test-query/'
       );
     });
 
-    it('returns null for search page >1 (AJAX-only pagination)', () => {
-      expect(buildListUrl({ search: 'test', page: 2 })).toBeNull();
-      expect(buildListUrl({ category: 'straight', page: 2 })).toBeNull();
+    it('builds numbered search and category pages', () => {
+      // Both are real URLs on the site. Treating them as AJAX-only kept every
+      // search and category list down to its first page.
+      expect(buildListUrl({ search: 'test', page: 2 })).toBe(
+        'https://rule34video.com/search/test/2/'
+      );
+      expect(buildListUrl({ category: 'straight', page: 3 })).toBe(
+        'https://rule34video.com/search/straight/3/'
+      );
     });
 
     it('builds model URL', () => {
@@ -214,15 +409,26 @@ describe('scraper', () => {
 
     it('builds tags URL', () => {
       expect(buildListUrl({ tags: '12345' })).toBe('https://rule34video.com/tags/12345/1/');
+      expect(buildListUrl({ tags: 'nami-one-piece', page: 2 })).toBe(
+        'https://rule34video.com/tags/nami-one-piece/2/'
+      );
     });
 
-    it('builds member URL (page 1 only; pagination is AJAX-only)', () => {
+    it('builds member URLs (?from_videos=N from the second page on)', () => {
       expect(buildListUrl({ member: '233918' })).toBe('https://rule34video.com/members/233918/');
-      expect(buildListUrl({ member: '233918', page: 2 })).toBeNull();
+      expect(buildListUrl({ member: '233918', page: 2 })).toBe(
+        'https://rule34video.com/members/233918/?from_videos=2'
+      );
     });
 
     it('builds category URL via search (site categories are franchises)', () => {
-      expect(buildListUrl({ category: 'ben-10' })).toBe('https://rule34video.com/search/ben-10/');
+      // The category screen passes the display name, as decoded from the
+      // route ("/category/Ben%2010" → "Ben 10"). A slug is not a term — an
+      // incoming /categories/{slug}/ link is decoded first (see site-links).
+      expect(buildListUrl({ category: 'Ben 10' })).toBe('https://rule34video.com/search/ben-10/');
+      expect(buildListUrl({ category: 'One Piece', page: 2 })).toBe(
+        'https://rule34video.com/search/one-piece/2/'
+      );
     });
 
     it('appends the multi-select orientation as ?flag1= on every list URL', () => {
@@ -238,9 +444,35 @@ describe('scraper', () => {
         expect(buildListUrl({ search: 'zone' })).toBe(
           'https://rule34video.com/search/zone/?flag1=192,1821'
         );
+        // A URL that already carries a query takes "&".
+        expect(buildListUrl({ member: '233918', page: 2 })).toBe(
+          'https://rule34video.com/members/233918/?from_videos=2&flag1=192,1821'
+        );
       } finally {
         useOrientationStore.setState({ selectedIds: [] });
       }
+    });
+  });
+
+  describe('searchQuerySlug', () => {
+    // Expected values checked against the live site: each of these URLs
+    // returns results for the term. "%20" in the path — what plain
+    // encodeURIComponent makes of a space — is answered with a 403.
+    it.each([
+      ['One Piece', 'one-piece'],
+      ['  Spaced   Out  ', 'spaced-out'],
+      // A literal dash is written as "--", so "a-b" and "a b" stay distinct.
+      ['a-b', 'a--b'],
+      // Dropped by the site's own search form.
+      ['x?y', 'xy'],
+      // Reserved characters are encoded twice: once by the term, once as a
+      // path segment.
+      ['a&b', 'a%2526b'],
+      ['50%', '50%2525'],
+      ['a+b', 'a%252Bb'],
+    ])('encodes %p as %p', (term, slug) => {
+      expect(searchQuerySlug(term)).toBe(slug);
+      expect(searchQuerySlug(term)).not.toContain('%20');
     });
   });
 

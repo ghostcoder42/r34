@@ -23,6 +23,46 @@ function logNetworkError(err: FetchError): void {
 }
 
 /**
+ * Decode the HTML entities the site emits in titles and attribute values
+ * (quotes arrive as &#34;, for instance). &amp; goes last so a doubly encoded
+ * value is only unwrapped once.
+ */
+function decodeEntities(text: string): string {
+  const fromCodePoint = (digits: string, radix: number, raw: string): string => {
+    const value = Number.parseInt(digits, radix);
+    // Out-of-range code points would throw; leave those entities as written.
+    return value > 0 && value <= 0x10ffff ? String.fromCodePoint(value) : raw;
+  };
+  return text
+    .replace(/&#(\d+);/g, (raw, dec: string) => fromCodePoint(dec, 10, raw))
+    .replace(/&#x([0-9a-f]+);/gi, (raw, hex: string) => fromCodePoint(hex, 16, raw))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&');
+}
+
+/** Value of an attribute in a tag's source, or undefined when absent. */
+function attr(tagSource: string, name: string): string | undefined {
+  return tagSource.match(new RegExp(`\\s${name}="([^"]*)"`, 'i'))?.[1];
+}
+
+/**
+ * The list block whose container carries id="{blockId}", up to the next list
+ * block. Member pages stack several independently paged lists, so a page-wide
+ * scan would mix them up.
+ */
+function listBlock(html: string, blockId: string): string {
+  const at = html.indexOf(`id="${blockId}"`);
+  if (at < 0) return '';
+  const open = html.lastIndexOf('<div', at);
+  const nextBlock = html.indexOf('data-rdm-list=', html.indexOf('>', at) + 1);
+  return html.slice(open, nextBlock < 0 ? undefined : nextBlock);
+}
+
+/**
  * Fetch a page as text with a desktop UA + timeout. Failures are classified
  * (timeout / Cloudflare block / offline / site-unreachable / …) into
  * `FetchError`s the UI can render specific messages for, and recorded in the
@@ -67,6 +107,18 @@ export async function fetchPage(url: string): Promise<string> {
   }
 }
 
+/**
+ * The screenshot behind a card's <img>. Most cards are lazy-loaded (class
+ * "thumb rd-lz"): src is a placeholder then and data-rd-src the image.
+ * data-original is the older lazy-load markup.
+ */
+function cardThumbnail(cardSource: string): string {
+  const img = cardSource.match(/<img\b[^>]*>/)?.[0] ?? '';
+  const lazy = img.match(/\s(?:data-original|data-rd-src)="([^"]+)"/)?.[1];
+  const src = img.match(/\ssrc="([^"]+)"/)?.[1] ?? '';
+  return lazy || (/^https?:\/\//.test(src) ? src : '');
+}
+
 export function parseVideoList(html: string): VideoListItem[] {
   const videos: VideoListItem[] = [];
   // Anchor on the video link, then extract surrounding fields from a region.
@@ -77,24 +129,33 @@ export function parseVideoList(html: string): VideoListItem[] {
 
   for (const match of html.matchAll(anchorRegex)) {
     const start = match.index ?? 0;
-    const region = html.slice(start, start + 3000);
+    // The region runs to the next `div.item` — the next card's wrapper, or the
+    // pager after the last card. A fixed-length window is not enough: most
+    // cards are longer than the old 3000 chars (up to ~7k), and the trailing
+    // fields (views, rating) would fall outside it.
+    const nextItem = html.indexOf('<div class="item', start + 1);
+    const region = html.slice(start, nextItem < 0 ? start + 8000 : nextItem);
     const pick = (re: RegExp): string | undefined => region.match(re)?.[1]?.trim();
 
-    // The site serves either lazy-load markup (data-original) or a direct src.
-    const thumbnail =
-      pick(/data-original="([^"]+)"/) ||
-      pick(/<img[^>]+src="(https:\/\/rule34video\.com\/contents\/videos_screenshots\/[^"]+)"/);
+    const thumbnail = cardThumbnail(region);
     const preview =
       pick(/<div class="img[^"]*"\s+data-preview="([^"]*)"/) || pick(/data-preview="([^"]*)"/);
     const duration = pick(/<div class="time">([^<]+)<\/div>/);
-    const views = pick(/<div class="views">[\s\S]*?<\/svg>\s*([^<]+?)\s*<\/div>/);
-    const rating = pick(/<div class="rating">[\s\S]*?<\/svg>\s*([^<]+?)\s*<\/div>/);
+    // Views: the class list grew suffixes in the site's redesign ("views
+    // video-views-count …"); the bare form is the older markup. A sibling
+    // "views video-comments-count" div holds the comment count, so the
+    // redesigned markup must be matched on the video-views-count part.
+    const views =
+      pick(
+        /<div class="views[^"]*video-views-count[^"]*"[^>]*>[\s\S]*?<\/svg>\s*([^<]+?)\s*<\/div>/
+      ) || pick(/<div class="views">[\s\S]*?<\/svg>\s*([^<]+?)\s*<\/div>/);
+    const rating = pick(/<div class="rating[^"]*"[^>]*>[\s\S]*?<\/svg>\s*([^<]+?)\s*<\/div>/);
 
     videos.push({
       id: match[1],
       slug: match[2],
-      title: match[3],
-      thumbnail: thumbnail ?? '',
+      title: decodeEntities(match[3]),
+      thumbnail,
       duration: duration ?? '',
       views: views ?? '',
       rating: rating ?? '',
@@ -103,6 +164,65 @@ export function parseVideoList(html: string): VideoListItem[] {
   }
 
   return videos;
+}
+
+/**
+ * Whether a list page links to a further page. The site's pager marks its
+ * forward link with rel="next" and replaces it with a disabled <span> on the
+ * last page. (A loose "html includes 'next'" test is true on every page and
+ * sends each list into a 404 once it runs out.)
+ */
+export function hasNextListPage(html: string): boolean {
+  return /<a\b[^>]*\brel="next"/.test(html);
+}
+
+/**
+ * One "uploaded videos" page of a member profile.
+ */
+export type MemberVideoPage = {
+  videos: VideoListItem[];
+  hasNextPage: boolean;
+};
+
+/**
+ * The videos a member uploaded, from their profile page. That page is a
+ * different template from the search/tag lists: cards are
+ * `<div class="item ma-v" data-id data-title data-url …>` instead of the
+ * `a.th` anchors parseVideoList reads — which is why author pages came out
+ * empty. Two video lists are stacked on it (the member's uploads, then the
+ * member's favourites), so only the uploaded block counts: a page-wide scan
+ * would pass other people's videos off as this member's.
+ */
+export function parseMemberVideoList(html: string): MemberVideoPage {
+  const block = listBlock(html, 'list_videos_uploaded_videos');
+  const videos: VideoListItem[] = [];
+
+  // A card runs from its opening tag to the next card, or to the pager.
+  const cardRegex =
+    /<div class="item ma-v[^"]*"([^>]*)>([\s\S]*?)(?=<div class="item ma-v|<div class="pagination"|$)/g;
+  for (const match of block.matchAll(cardRegex)) {
+    const [_, attrs, body] = match;
+    const url = attr(attrs, 'data-url') ?? '';
+    const [, id, slug] = url.match(/\/video\/(\d+)\/([^/?#]+)/) ?? [];
+    if (!id) continue;
+    const meta = body.match(/<div class="ma-v__m">([\s\S]*?)<\/div>/)?.[1] ?? '';
+    const facts = [...meta.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1].trim());
+    videos.push({
+      id,
+      slug: slug ?? '',
+      title: decodeEntities(attr(attrs, 'data-title') ?? ''),
+      thumbnail: cardThumbnail(body),
+      duration: body.match(/<span class="ma-dur">([^<]*)<\/span>/)?.[1] ?? '',
+      // "27K views" → "27K", the shape the other lists carry.
+      views: (facts[0] ?? '').replace(/\s*views?\s*$/i, ''),
+      rating: facts[2] ?? '',
+      previewUrl: attr(body, 'data-preview') || undefined,
+    });
+  }
+
+  // The favourites list below has its own pager, which also carries
+  // rel="next" on every profile: only the uploaded block's own link counts.
+  return { videos, hasNextPage: /rel="next"/.test(block) };
 }
 
 export function parseVideoDetail(html: string, videoId: string, slug: string): VideoDetail {
@@ -155,39 +275,56 @@ export function parseVideoDetail(html: string, videoId: string, slug: string): V
 
   // Extract title
   const titleMatch = html.match(/<title>(.*?)<\/title>/);
-  const title = titleMatch ? titleMatch[1].replace(' - Rule34Video', '') : '';
+  const title = titleMatch ? decodeEntities(titleMatch[1]).replace(' - Rule34Video', '') : '';
 
   // Extract thumbnail
   const thumbnail = previewUrlMatch?.[1] || '';
 
-  // Extract duration
-  const durationMatch = html.match(/"icon-clock"><\/i>\s+<span>((?:\d+:?)+)/);
+  // Extract duration / views. The site's redesign replaced the <i class="icon-…">
+  // glyphs with inline SVGs; the icon form is the older markup.
+  const durationMatch =
+    html.match(/custom-time"><use[\s\S]*?<\/svg>\s*<span>((?:\d+:?)+)<\/span>/) ||
+    html.match(/"icon-clock"><\/i>\s+<span>((?:\d+:?)+)/);
   const duration = durationMatch?.[1] || '';
-
-  // Extract views
-  const viewsMatch = html.match(/"icon-eye"><\/i>\s+<span>([ \d]+)/);
-  const views = viewsMatch?.[1]?.trim() || '';
+  const viewsMatch =
+    html.match(/custom-eye"><use[\s\S]*?<\/svg>\s*<span>([^<]+)<\/span>/) ||
+    html.match(/"icon-eye"><\/i>\s+<span>([ \d]+)/);
+  // "4.8K (4,842)" → the exact count, as the icon markup carried it.
+  const viewsText = viewsMatch?.[1]?.trim() ?? '';
+  const views = viewsText.match(/\(([\d,]+)\)/)?.[1] ?? viewsText;
 
   // Extract rating
   const ratingMatch = html.match(/<span class="voters count">(\d+)<\/span>/);
   const rating = ratingMatch?.[1] || '';
 
-  // Extract tags. Site tag URLs are /tags/{id}/ — keep both id (for fetching)
-  // and name (for display).
+  // Extract tags. Tag URLs are slug-based since the site's redesign
+  // (/tags/nami-one-piece/); the older numeric ids (/tags/184/) still redirect
+  // there, so either is taken as the id the app navigates by. The name is kept
+  // for display.
   const tags: { id: string; name: string }[] = [];
   const tagRegex =
-    /<a class="tag_item"\s+href="https:\/\/rule34video\.com\/tags\/(\d+)\/"[^>]*>([^<]+)<\/a>/g;
+    /<a class="tag_item"\s+href="https:\/\/rule34video\.com\/tags\/([^/"]+)\/"[^>]*>([^<]+)<\/a>/g;
 
   for (const match of html.matchAll(tagRegex)) {
-    tags.push({ id: match[1], name: match[2].trim() });
+    tags.push({ id: match[1], name: decodeEntities(match[2].trim()) });
   }
 
-  // Extract categories
+  // Extract categories. The video's own categories are pills inside vote chips
+  // (<a class="item btn_link video_meta_pill" href="…/categories/joi/">
+  // <span>JOI</span></a>). The sidebar's "Top Categories" ranking links the
+  // same path but as ranked items built from nested <div>s, so it is skipped:
+  // a pill (redesigned markup) or a plain-text anchor (older markup) is the
+  // video's own.
   const categories: string[] = [];
-  const categoryRegex = /<a href="[^"]*\/categories\/[^"]*"[^>]*>([^<]+)<\/a>/g;
+  const categoryRegex =
+    /<a\b([^>]*?)href="https:\/\/rule34video\.com\/categories\/[^/"]+\/"([^>]*)>([\s\S]*?)<\/a>/g;
 
   for (const match of html.matchAll(categoryRegex)) {
-    categories.push(match[1].trim());
+    const [_, before, after, inner] = match;
+    const isPill = /\bvideo_meta_pill\b/.test(`${before}${after}`);
+    if (!isPill && inner.includes('<')) continue;
+    const name = decodeEntities((inner.match(/<span[^>]*>([^<]+)<\/span>/)?.[1] ?? inner).trim());
+    if (name && !categories.includes(name)) categories.push(name);
   }
 
   // Extract the uploader (a site member). Anchor on the "Uploaded by" label,
@@ -201,11 +338,13 @@ export function parseVideoDetail(html: string, videoId: string, slug: string): V
   const uploaderMemberId = uploaderMatch?.[1];
   const uploaderInner = uploaderMatch?.[2] ?? '';
   const uploader =
-    uploaderInner.match(/alt="([^"]*)"/)?.[1]?.trim() ||
-    uploaderInner
-      .replace(/<[^>]*>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim() ||
+    decodeEntities(uploaderInner.match(/alt="([^"]*)"/)?.[1]?.trim() || '') ||
+    decodeEntities(
+      uploaderInner
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    ) ||
     undefined;
 
   // Extract artists (site "models"). Each artist is a pill anchor (class
@@ -222,8 +361,10 @@ export function parseVideoDetail(html: string, videoId: string, slug: string): V
     const slug = match[1];
     if (artists.some((a) => a.slug === slug)) continue;
     const name =
-      match[2].match(/<span class="name">\s*([^<]+?)\s*<\/span>/)?.[1]?.trim() ||
-      match[2].match(/alt="([^"]*)"/)?.[1]?.trim() ||
+      decodeEntities(
+        match[2].match(/<span class="name">\s*([^<]+?)\s*<\/span>/)?.[1]?.trim() || ''
+      ) ||
+      decodeEntities(match[2].match(/alt="([^"]*)"/)?.[1]?.trim() || '') ||
       slug;
     artists.push({ name, slug });
   }
@@ -259,6 +400,25 @@ export function parseVideoDetail(html: string, videoId: string, slug: string): V
   };
 }
 
+/**
+ * Encode a search term the way the site's own search form does
+ * (searchQuerySlug in custom.min.js): lowercased, whitespace as "-", a
+ * literal "-" as "--". The site answers "%20" in the path with a 403, so the
+ * usual encodeURIComponent — which produces exactly that — is not an option.
+ */
+export function searchQuerySlug(term: string): string {
+  return encodeURIComponent(
+    term
+      .trim()
+      .toLowerCase()
+      .replace(/-/g, '[dash]')
+      .replace(/\s+/g, '-')
+      .replace(/\?/g, '')
+      .replace(/[%&+#/]/g, encodeURIComponent)
+      .replace(/\[dash\]/g, '--')
+  );
+}
+
 export function buildListUrl(params: {
   page?: number;
   search?: string;
@@ -269,21 +429,23 @@ export function buildListUrl(params: {
 }): string | null {
   const { page = 1, search, model, tags, category, member } = params;
 
-  // The site's search only serves the first page as a real URL (/search/{q}/).
-  // Pagination beyond page 1 is AJAX-only (data-action="ajax" with from_videos
-  // params), so there is no URL we can fetch — return null to stop paging.
   let url: string | null = null;
   if (search || category) {
+    // Numbered pages are real URLs (/search/{q}/2/), verified against the
+    // site: they return the next page's results (the page-2 set differs from
+    // page 1). Only the slug encoding above keeps multi-word terms working.
     const term = search || category;
-    if (page > 1) return null;
-    url = `${BASE_URL}/search/${encodeURIComponent(term as string)}/`;
+    url = `${BASE_URL}/search/${searchQuerySlug(term as string)}/${page > 1 ? `${page}/` : ''}`;
   } else if (model) {
     url = `${BASE_URL}/models/${model}/${page}/`;
   } else if (member) {
-    // Member (uploader) profile pagination is AJAX-only, so only page 1 is
-    // reachable by URL — stop paging after that.
-    if (page > 1) return null;
-    url = `${BASE_URL}/members/${member}/`;
+    // Member profiles page with ?from_videos=N (verified against the site: a
+    // profile with 965 videos serves 121 such pages). Page 1 is the bare
+    // profile URL; a path-style /members/{id}/2/ does not exist (404).
+    url =
+      page > 1
+        ? `${BASE_URL}/members/${member}/?from_videos=${page}`
+        : `${BASE_URL}/members/${member}/`;
   } else if (tags) {
     url = `${BASE_URL}/tags/${tags}/${page}/`;
   } else if (page === 1) {
