@@ -28,12 +28,13 @@ describe('video-queries', () => {
 
     it('fetches and parses video list', async () => {
       const fetchPage = getFetchPage();
-      fetchPage.mockResolvedValueOnce(loadFixture('video-list.html'));
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list.html'));
 
       const result = await fetcher({}, { pageParam: 1 });
 
+      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/');
       expect(result).toEqual({
-        data: expect.arrayContaining([expect.objectContaining({ id: '4406161' })]),
+        data: expect.arrayContaining([expect.objectContaining({ id: '4757891' })]),
         nextCursor: 2,
       });
     });
@@ -118,14 +119,26 @@ describe('video-queries', () => {
 
     it('fetches model videos', async () => {
       const fetchPage = getFetchPage();
-      fetchPage.mockResolvedValueOnce(loadFixture('video-list.html'));
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list.html'));
 
       const result = await fetcher({ modelSlug: 'jackerman' }, { pageParam: 1 });
 
+      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/models/jackerman/1/');
       expect(result).toEqual({
-        data: expect.arrayContaining([expect.objectContaining({ id: '4406161' })]),
+        data: expect.arrayContaining([expect.objectContaining({ id: '4757891' })]),
         nextCursor: 2,
       });
+    });
+
+    it('stops after the last page', async () => {
+      const fetchPage = getFetchPage();
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list-single.html'));
+
+      const result = await fetcher({ modelSlug: 'jackerman' }, { pageParam: 2 });
+
+      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/models/jackerman/2/');
+      expect(result.data.length).toBeGreaterThan(0);
+      expect(result.nextCursor).toBeUndefined();
     });
   });
 

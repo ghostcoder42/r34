@@ -2,6 +2,7 @@ import {
   buildListUrl,
   buildVideoUrl,
   fetchPage,
+  hasNextListPage,
   parseMemberVideoList,
   parseVideoDetail,
   parseVideoList,
@@ -36,7 +37,8 @@ export const useVideos = createInfiniteQuery<
     try {
       const html = await fetchPage(url);
       const videos = parseVideoList(html);
-      // Only offer a next page if the site exposes a URL for page+1.
+      // Only offer a next page if the site exposes a URL for page+1 and this
+      // page links on to it (rel="next").
       const nextUrl = buildListUrl({
         page: page + 1,
         search: variables.search,
@@ -46,7 +48,7 @@ export const useVideos = createInfiniteQuery<
       });
       return {
         data: videos,
-        nextCursor: videos.length > 0 && nextUrl ? page + 1 : undefined,
+        nextCursor: nextUrl && hasNextListPage(html) ? page + 1 : undefined,
       };
     } catch (e) {
       console.warn('[useVideos] fetch failed:', url, (e as Error)?.message ?? e);
@@ -86,7 +88,7 @@ export const useModelVideos = createInfiniteQuery<
 
     return {
       data: videos,
-      nextCursor: videos.length > 0 ? page + 1 : undefined,
+      nextCursor: hasNextListPage(html) ? page + 1 : undefined,
     };
   },
   getNextPageParam: (lastPage) => lastPage.nextCursor,

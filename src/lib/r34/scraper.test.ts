@@ -6,6 +6,7 @@ import {
   buildListUrl,
   buildVideoUrl,
   fetchPage,
+  hasNextListPage,
   parseMemberVideoList,
   parseVideoDetail,
   parseVideoList,
@@ -178,6 +179,26 @@ describe('scraper', () => {
     });
   });
 
+  describe('hasNextListPage', () => {
+    it('is true only while the page links on to a further page', () => {
+      expect(hasNextListPage(loadFixture('site-list.html'))).toBe(true);
+      expect(hasNextListPage(loadFixture('site-list-single.html'))).toBe(false);
+      expect(hasNextListPage(loadFixture('site-list-empty.html'))).toBe(false);
+    });
+
+    it('ignores the word "next" outside a link and a disabled forward link', () => {
+      // Every page passed the old "html includes 'next'" test, so each list
+      // went on to request a page past its end (a 404).
+      expect(hasNextListPage('<div class="fs-empty">No results — try the next page</div>')).toBe(
+        false
+      );
+      expect(hasNextListPage('<span class="is-off" aria-disabled="true">Next ›</span>')).toBe(
+        false
+      );
+      expect(hasNextListPage('<a href="?from_videos=2" rel="next">Next ›</a>')).toBe(true);
+    });
+  });
+
   describe('parseMemberVideoList', () => {
     it("reads the member's uploaded videos from their profile page", () => {
       const page = parseMemberVideoList(loadFixture('site-member.html'));
@@ -242,6 +263,7 @@ describe('scraper', () => {
       });
     });
   });
+
   describe('parseVideoDetail', () => {
     it('parses video detail from HTML', () => {
       const html = loadFixture('video-detail.html');

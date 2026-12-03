@@ -1,4 +1,10 @@
-import { buildListUrl, fetchPage, parseVideoDetail, parseVideoList } from '@/lib/r34/scraper';
+import {
+  buildListUrl,
+  fetchPage,
+  hasNextListPage,
+  parseVideoDetail,
+  parseVideoList,
+} from '@/lib/r34/scraper';
 import type { VideoDetail, VideoListItem } from '@/lib/r34/types';
 
 type PagedResult = {
@@ -12,7 +18,7 @@ async function fetchAndParse(
   if (!url) return { data: [], hasMore: false };
   const html = await fetchPage(url);
   const data = parseVideoList(html);
-  const hasMore = html.includes('next') && data.length > 0;
+  const hasMore = hasNextListPage(html);
   return { data, hasMore };
 }
 

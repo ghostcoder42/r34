@@ -34,6 +34,19 @@ describe('r34Client', () => {
 
       expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/search/big%20breasts/');
     });
+
+    // The site's pager replaces its forward link on the last page; the lists
+    // used to run one page past their end and surface a 404.
+    it.each([
+      ['a page that links on', 'site-list.html', 2],
+      ['the last page', 'site-list-single.html', undefined],
+    ])('offers the next page only on %s', async (_name, fixture, nextCursor) => {
+      const page = loadFixture(fixture);
+      fetchPage.mockResolvedValueOnce(page).mockResolvedValueOnce(page);
+
+      expect((await r34Client.search({ query: 'zone' })).nextCursor).toBe(nextCursor);
+      expect((await r34Client.getByTag({ tag: '12345' })).nextCursor).toBe(nextCursor);
+    });
   });
 
   describe('getByTag', () => {

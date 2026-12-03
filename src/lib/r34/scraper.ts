@@ -167,6 +167,16 @@ export function parseVideoList(html: string): VideoListItem[] {
 }
 
 /**
+ * Whether a list page links to a further page. The site's pager marks its
+ * forward link with rel="next" and replaces it with a disabled <span> on the
+ * last page. (A loose "html includes 'next'" test is true on every page and
+ * sends each list into a 404 once it runs out.)
+ */
+export function hasNextListPage(html: string): boolean {
+  return /<a\b[^>]*\brel="next"/.test(html);
+}
+
+/**
  * One "uploaded videos" page of a member profile.
  */
 export type MemberVideoPage = {
