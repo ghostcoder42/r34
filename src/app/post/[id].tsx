@@ -26,13 +26,6 @@ import { baseIdOf, useDownloadedStore } from '@/lib/stores/downloaded-store';
 import { useFavoritesStore } from '@/lib/stores/favorites-store';
 import { useHistoryStore } from '@/lib/stores/history-store';
 
-/** Top offset of the pinned inline player: clears the transparent header (mt-14). */
-const PLAYER_TOP = 56;
-
-/** Tailwind's neutral-900, inline: NativeWind drops bg-* classes on views
- *  that also carry a style prop. */
-const HEADER_STRIP_BG = '#171717' as const;
-
 /** GesturePlayer fills its animated frame (inline band ↔ fullscreen). */
 const PLAYER_FILL = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } as const;
 
@@ -232,14 +225,14 @@ export default function Post(): React.ReactElement | null {
     }
   }, [data, addHistory]);
 
-  // Pinned inline player (16:9 under the transparent header), rendered LAST
-  // so its absolute surface paints above the scroll content. Fullscreen is a
-  // style change only — the same instance (and playback) survives. In inline
-  // mode the band tracks scrollY: it sits under the header at rest and slides
-  // off the top as the page scrolls, exactly like in-flow content (a fixed
-  // band covers ~86% of a landscape tablet, leaving a tiny scrollable strip).
-  // Inline, the band keeps a small gutter on each window edge and is snapped
-  // to whole device pixels; fullscreen stays edge-to-edge.
+  // Inline player: a 16:9 band right below the header, rendered LAST so its
+  // absolute surface paints above the scroll content. Fullscreen is a style
+  // change only — the same instance (and playback) survives. In inline mode
+  // the band tracks scrollY: it slides off the top as the page scrolls, behind
+  // the header, exactly like in-flow content (a fixed band covers ~86% of a
+  // landscape tablet, leaving a tiny scrollable strip). The band keeps a small
+  // gutter on each window edge and is snapped to whole device pixels;
+  // fullscreen stays edge-to-edge.
   const { width } = useWindowDimensions();
   const band = inlineBandLayout(width, PixelRatio.get());
   const inlineHeight = band.height;
@@ -257,9 +250,10 @@ export default function Post(): React.ReactElement | null {
     if (fullscreen) {
       return { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 100 };
     }
-    // Rest: top edge at PLAYER_TOP. Fully scrolled: top edge at -inlineHeight
-    // (band hugs y ≤ 0, outside touch reach but inside the parent bounds).
-    const translateY = Math.max(PLAYER_TOP - scrollYSV.value, -inlineHeight);
+    // Rest: top edge at 0, flush under the header. Fully scrolled: top edge at
+    // -inlineHeight (band hugs y ≤ 0, outside touch reach but inside the
+    // parent bounds).
+    const translateY = Math.max(-scrollYSV.value, -inlineHeight);
     return {
       position: 'absolute',
       top: 0,
@@ -270,17 +264,6 @@ export default function Post(): React.ReactElement | null {
       transform: [{ translateY }],
     };
   }, [fullscreen, inlineHeight, bandSide]);
-
-  // Dark backing for the transparent header once the page scrolls. At rest
-  // the spacer's own strip backs it; scrolled, that strip moves away and the
-  // inset band slides up under the header instead — the white header tint
-  // would look out onto the band's gutters (page background) beside it.
-  const headerBacking = useAnimatedStyle(
-    () => ({
-      opacity: scrollYSV.value > 0 && scrollYSV.value < PLAYER_TOP + inlineHeight ? 1 : 0,
-    }),
-    [inlineHeight]
-  );
 
   if (isPending && !data) {
     return (
@@ -312,14 +295,10 @@ export default function Post(): React.ReactElement | null {
 
   return (
     <View className="flex-1 bg-white dark:bg-black">
-      <Stack.Screen
-        options={{
-          title: data.title || '',
-          headerTransparent: true,
-          headerTintColor: 'white',
-          headerBlurEffect: 'dark',
-        }}
-      />
+      {/* The standard, theme-following header, like every other screen. It
+          used to be transparent over a dark strip with a white tint, so that
+          the band could slide beneath it — a dark bar on a light page. */}
+      <Stack.Screen options={{ title: data.title || '' }} />
       <FocusAwareStatusBar />
 
       <Animated.ScrollView
@@ -328,13 +307,8 @@ export default function Post(): React.ReactElement | null {
         onScroll={onScroll}
         scrollEventThrottle={16}
       >
-        {!player.fullscreen && (
-          <View style={{ height: PLAYER_TOP + inlineHeight }}>
-            {/* Reserves the band's room. Only the strip behind the transparent
-                header is dark; it scrolls away with the page. */}
-            <View style={{ height: PLAYER_TOP }} className="w-full bg-neutral-900" />
-          </View>
-        )}
+        {/* Reserves the inline band's room in the scroll content. */}
+        {!player.fullscreen && <View style={{ height: inlineHeight }} />}
         <VideoActionBar data={data} player={player} />
 
         <View className="p-4">
@@ -458,26 +432,6 @@ export default function Post(): React.ReactElement | null {
         </View>
       </Animated.ScrollView>
 
-      {/* Header backing (see headerBacking): over the scroll content, under
-          the band. */}
-      {!player.fullscreen && (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            {
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              right: 0,
-              height: PLAYER_TOP,
-              zIndex: 5,
-              backgroundColor: HEADER_STRIP_BG,
-            },
-            headerBacking,
-          ]}
-        />
-      )}
-
       {/* Player surface — scroll-aware inline band or fullscreen overlay. The
           frame carries the animated position; GesturePlayer fills it. */}
       {player.videoSource ? (
@@ -494,7 +448,7 @@ export default function Post(): React.ReactElement | null {
         <View
           style={{
             position: 'absolute',
-            top: PLAYER_TOP,
+            top: 0,
             left: bandSide,
             right: bandSide,
             height: inlineHeight,
