@@ -123,7 +123,8 @@
     "title": "追蹤",
     "empty": "尚未追蹤任何人",
     "unfollow": "取消追蹤",
-    "follow": "追蹤"
+    "follow": "追蹤",
+    "following": "已追蹤"
   },
   "post": {
     "video_removed": "目前影片已被網站刪除",

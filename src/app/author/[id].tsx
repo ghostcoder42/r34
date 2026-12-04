@@ -4,6 +4,7 @@ import * as React from 'react';
 import { ActivityIndicator, TouchableOpacity, View } from 'react-native';
 
 import { useMemberVideos } from '@/api/video-queries';
+import { FollowButton } from '@/components/follow-button';
 import { FocusAwareStatusBar, SafeAreaView, Text } from '@/components/ui';
 import { VideoTile } from '@/components/video-tile';
 import { flattenUniquePages } from '@/lib/flatten-pages';
@@ -67,7 +68,8 @@ export default function AuthorPage(): React.ReactElement {
           title: name ?? id,
           headerShown: true,
           headerRight: () => (
-            <TouchableOpacity
+            <FollowButton
+              followed={followed}
               onPress={() => {
                 if (followed) {
                   unfollow(id);
@@ -75,13 +77,7 @@ export default function AuthorPage(): React.ReactElement {
                   follow(name ?? id, id);
                 }
               }}
-              className="mr-2 rounded-full px-3 py-1"
-              style={{ backgroundColor: followed ? '#6366f1' : '#e5e5e5' }}
-            >
-              <Text className="text-xs font-medium" style={{ color: followed ? 'white' : '#333' }}>
-                {followed ? '✓ Following' : '+ Follow'}
-              </Text>
-            </TouchableOpacity>
+            />
           ),
         }}
       />
