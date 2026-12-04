@@ -127,7 +127,9 @@
   },
   "post": {
     "video_removed": "Este vídeo ha sido eliminado del sitio",
+    "video_removed_saved": "La página de este vídeo fue eliminada del sitio; se reproduce con la información guardada",
     "site_unreachable": "No se puede acceder al sitio; comprueba tu conexión",
+    "stream_failed": "No se pudo reproducir este vídeo",
     "load_failed_title": "Algo salió mal",
     "load_error": "No se pudo cargar este video. Inténtalo de nuevo más tarde."
   },

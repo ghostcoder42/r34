@@ -23,6 +23,7 @@ jest.mock('expo-router', () => ({
 
 const mockPlayer = {
   playing: false,
+  status: undefined as string | undefined,
   loop: false,
   play: jest.fn(),
   pause: jest.fn(),
@@ -74,6 +75,7 @@ jest.mock('expo', () => ({
 // Per-test network detail returned by useVideoDetail.
 const mockDetailState = {
   data: null as object | null,
+  isPending: false,
   isError: false,
   error: null as (Error & { status?: number }) | null,
 };
@@ -81,10 +83,18 @@ const mockDetailState = {
 jest.mock('@/api/video-queries', () => ({
   useVideoDetail: () => ({
     data: mockDetailState.data,
-    isPending: false,
+    isPending: mockDetailState.isPending,
     isError: mockDetailState.isError,
     error: mockDetailState.error,
   }),
+}));
+
+// The page the app saved for this video, as `recalledVideoDetail` answers.
+const mockSavedPage = { detail: null as object | null };
+
+jest.mock('@/lib/r34/detail-cache', () => ({
+  rememberVideoDetail: jest.fn(),
+  recalledVideoDetail: jest.fn(() => mockSavedPage.detail),
 }));
 
 jest.mock('react-native-flash-message', () => ({
@@ -129,6 +139,46 @@ const NETWORK_FORMATS = [
   { quality: '720p', url: 'https://example.com/v1_720p.mp4' },
 ];
 
+const SAVED_720P = 'https://cdn.example/v1_720p.mp4';
+
+/** The page as the app saved it when it last loaded the video. */
+const savedPage = () => ({
+  id: 'v1',
+  slug: 'my-video',
+  title: 'Test Video',
+  thumbnail: '',
+  formats: [
+    { quality: '360p', url: 'https://cdn.example/v1_360.mp4' },
+    { quality: '720p', url: SAVED_720P },
+  ],
+  tags: [],
+  categories: [],
+});
+
+/** What the site answers for a removed video that keeps its address: a title, no video. */
+const shellPage = () => ({
+  id: 'v1',
+  slug: 'my-video',
+  title: 'Test Video',
+  thumbnail: '',
+  formats: [],
+  tags: [],
+  categories: [],
+});
+
+/** The site has removed the video's page altogether. */
+const pageNotFound = () => {
+  mockDetailState.isError = true;
+  mockDetailState.data = null;
+  const notFound = new Error(
+    'Failed to fetch https://rule34video.com/video/v1/my-video/: 404'
+  ) as Error & {
+    status?: number;
+  };
+  notFound.status = 404;
+  mockDetailState.error = notFound;
+};
+
 const seedDownload = (quality: string) => {
   useDownloadedStore.setState({
     entries: [
@@ -152,7 +202,10 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockAutoplay.enabled = true;
   mockPlayer.playing = false;
+  mockPlayer.status = undefined;
   mockDownloadState.existingFiles = new Set<string>();
+  mockSavedPage.detail = null;
+  mockDetailState.isPending = false;
   mockDetailState.isError = false;
   mockDetailState.error = null;
   useHistoryStore.setState({ history: [] });
@@ -251,6 +304,93 @@ describe('Post screen — player source selection', () => {
   });
 });
 
+describe('Post screen — the page is gone, the saved page plays', () => {
+  it('plays the saved page when the page answers 404', async () => {
+    pageNotFound();
+    mockSavedPage.detail = savedPage();
+
+    await setup(<Post />);
+
+    await waitFor(() => expect(lastPlayerSource()).toBe(SAVED_720P));
+  });
+
+  it('plays the saved page when the site serves a shell page (no formats)', async () => {
+    mockDetailState.data = shellPage();
+    mockSavedPage.detail = savedPage();
+
+    await setup(<Post />);
+
+    await waitFor(() => expect(lastPlayerSource()).toBe(SAVED_720P));
+  });
+
+  it('plays the saved page when the site is unreachable', async () => {
+    mockDetailState.isError = true;
+    mockDetailState.data = null;
+    mockDetailState.error = new Error('Network request failed');
+    mockSavedPage.detail = savedPage();
+
+    await setup(<Post />);
+
+    await waitFor(() => expect(lastPlayerSource()).toBe(SAVED_720P));
+  });
+
+  it('waits for the page while it loads instead of starting from the saved one', async () => {
+    // Started from the saved page, the video would only restart once the
+    // fresh page arrives carrying new stream addresses.
+    mockSavedPage.detail = savedPage();
+    mockDetailState.isPending = true;
+    mockDetailState.data = null;
+
+    const { rerender } = await setup(<Post />);
+    expect(lastPlayerSource()).toBe('');
+
+    pageNotFound();
+    mockDetailState.isPending = false;
+    await act(async () => {
+      rerender(<Post />);
+    });
+
+    await waitFor(() => expect(lastPlayerSource()).toBe(SAVED_720P));
+  });
+
+  it('plays the downloaded file rather than the saved stream', async () => {
+    pageNotFound();
+    mockSavedPage.detail = savedPage();
+    mockDownloadState.existingFiles.add('v1_480p');
+    seedDownload('480p');
+
+    await setup(<Post />);
+
+    await waitFor(() => expect(lastPlayerSource()).toBe(LOCAL_480P));
+  });
+
+  it('keeps the live page ahead of the saved one', async () => {
+    mockSavedPage.detail = savedPage();
+
+    await setup(<Post />);
+
+    await waitFor(() => expect(lastPlayerSource()).toBe('https://example.com/v1_720p.mp4'));
+  });
+
+  it('has nothing to play for a video whose page was never loaded (404)', async () => {
+    pageNotFound();
+
+    await setup(<Post />);
+
+    expect(screen.getByText(resources.en.translation.post.load_failed_title)).toBeTruthy();
+    expect(screen.getByText('Retry')).toBeTruthy();
+    expect(lastPlayerSource()).toBe('');
+  });
+
+  it('has nothing to play for a video whose page was never loaded (shell page)', async () => {
+    mockDetailState.data = shellPage();
+
+    await setup(<Post />);
+
+    expect(screen.getByText('No video source available')).toBeTruthy();
+  });
+});
+
 describe('Post screen — autoplay', () => {
   it('starts playback automatically once a source is available', async () => {
     await setup(<Post />);
@@ -272,6 +412,7 @@ describe('Post screen — autoplay', () => {
 describe('Post screen — dead page toast', () => {
   // The toast text depends on the active i18n locale (en in tests).
   const EN_REMOVED = resources.en.translation.post.video_removed;
+  const EN_REMOVED_SAVED = resources.en.translation.post.video_removed_saved;
   const EN_UNREACHABLE = resources.en.translation.post.site_unreachable;
 
   const lastToastMessage = () => (showMessage as jest.Mock).mock.calls[0]?.[0]?.message;
@@ -329,10 +470,53 @@ describe('Post screen — dead page toast', () => {
     expect(lastToastMessage()).toBe(EN_REMOVED);
   });
 
+  it('says the video plays on from its saved page', async () => {
+    pageNotFound();
+    mockSavedPage.detail = savedPage();
+
+    await setup(<Post />);
+
+    await waitFor(() => expect(showMessage).toHaveBeenCalledTimes(1));
+    expect(lastToastMessage()).toBe(EN_REMOVED_SAVED);
+  });
+
+  it('keeps "unreachable" for a network error, saved page or not', async () => {
+    mockSavedPage.detail = savedPage();
+    mockDetailState.isError = true;
+    mockDetailState.data = null;
+    mockDetailState.error = new Error('Network request failed');
+
+    await setup(<Post />);
+
+    await waitFor(() => expect(showMessage).toHaveBeenCalledTimes(1));
+    expect(lastToastMessage()).toBe(EN_UNREACHABLE);
+  });
+
   it('does not toast for a healthy page', async () => {
     await setup(<Post />);
 
     await waitFor(() => expect(lastPlayerSource()).toBe('https://example.com/v1_720p.mp4'));
     expect(showMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('Post screen — stream failure', () => {
+  const EN_STREAM_FAILED = resources.en.translation.post.stream_failed;
+
+  it('says the video could not be played when the stream fails to load', async () => {
+    // E.g. the files went with the page: the saved addresses lead nowhere.
+    mockPlayer.status = 'error';
+
+    await setup(<Post />);
+
+    expect(screen.getByText(EN_STREAM_FAILED)).toBeTruthy();
+  });
+
+  it("doesn't say so while the stream loads or plays", async () => {
+    mockPlayer.status = 'loading';
+
+    await setup(<Post />);
+
+    expect(screen.queryByText(EN_STREAM_FAILED)).toBeNull();
   });
 });
