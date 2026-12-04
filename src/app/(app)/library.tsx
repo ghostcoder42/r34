@@ -153,9 +153,21 @@ function DownloadRow({
   );
 }
 
+/** "12.3 MB / 45.6 MB" once the server told the total; what's on disk so far otherwise. */
+function activeSize(task: ActiveDownload): string {
+  const { totalBytesWritten: written, totalBytesExpected: expected } = task;
+  if (expected && expected > 0) return `${formatBytes(written ?? 0)} / ${formatBytes(expected)}`;
+  return written ? formatBytes(written) : '';
+}
+
+/** Dimmed look of an action that can't be tapped right now. */
+const ACTION_PENDING = { opacity: 0.5 };
+
 function ActiveDownloadRow({ task }: { task: ActiveDownload }): React.ReactElement {
   const t = useTranslate();
-  const [busy, setBusy] = React.useState(false);
+  /** The action the row is waiting on, if any. The controls are disabled meanwhile. */
+  const [pending, setPending] = React.useState<'pause' | 'cancel' | 'retry' | null>(null);
+  const busy = pending !== null;
   const indeterminate = task.progress < 0;
   const pct = indeterminate ? 0 : Math.round(task.progress * 100);
   const barWidth = indeterminate ? 40 : pct;
@@ -163,27 +175,39 @@ function ActiveDownloadRow({ task }: { task: ActiveDownload }): React.ReactEleme
   const isPaused = task.status === 'paused';
   // A retry is only meaningful while the task is still error/paused — once
   // retryDownload flips it to preparing/downloading the button goes away.
-  const canRetry = (isFailed || isPaused) && !busy && Boolean(task.videoUrl || task.slug);
+  const canRetry = (isFailed || isPaused) && Boolean(task.videoUrl || task.slug);
+  // What the finished rows show of a file: its quality, and the bytes so far
+  // out of the total once the server has told it.
+  const meta = [task.quality, activeSize(task)].filter(Boolean).join(' · ');
 
-  const onCancel = async () => {
-    setBusy(true);
+  // retryDownload only resolves once the whole transfer has finished, so
+  // waiting on it would keep the row busy for the rest of a resumed download —
+  // with both controls disabled. The retry has taken as soon as the task
+  // leaves error/paused; the ordinary controls then take over.
+  React.useEffect(() => {
+    if (pending === 'retry' && !isFailed && !isPaused) setPending(null);
+  }, [pending, isFailed, isPaused]);
+
+  const onCancel = () => {
+    setPending('cancel');
     // Cancelling a failed/paused task removes it together with its partial
     // file (there is no transfer left to abort).
-    await cancelDownload(task.baseId);
+    void cancelDownload(task.baseId);
   };
 
-  const onRetry = async () => {
-    setBusy(true);
+  const onRetry = () => {
+    setPending('retry');
     // false = still offline / source gone; the task stays errored so the
     // user can delete it instead.
-    const restarted = await retryDownload(task.baseId);
-    if (!restarted) setBusy(false);
+    void retryDownload(task.baseId).then((restarted) => {
+      if (!restarted) setPending((current) => (current === 'retry' ? null : current));
+    });
   };
 
   const onPause = async () => {
-    setBusy(true);
+    setPending('pause');
     await pauseDownload(task.baseId);
-    setBusy(false);
+    setPending((current) => (current === 'pause' ? null : current));
   };
 
   return (
@@ -202,6 +226,11 @@ function ActiveDownloadRow({ task }: { task: ActiveDownload }): React.ReactEleme
         >
           {task.title}
         </Text>
+        {task.uploader ? (
+          <Text className="text-neutral-500 dark:text-neutral-400 text-xs">
+            {t('library.by_uploader', { uploader: task.uploader })}
+          </Text>
+        ) : null}
         <Text className="text-neutral-500 dark:text-neutral-400 text-xs">
           {isFailed
             ? `${t('library.status_failed', { error: task.error ? `: ${task.error}` : '' })}${t('library.tap_retry_hint')}`
@@ -225,47 +254,62 @@ function ActiveDownloadRow({ task }: { task: ActiveDownload }): React.ReactEleme
             style={{ width: `${barWidth}%` }}
           />
         </View>
+        {meta ? (
+          <Text
+            className="mt-1 text-neutral-500 dark:text-neutral-400 text-xs"
+            testID="active-download-meta"
+          >
+            {meta}
+          </Text>
+        ) : null}
       </View>
       {canRetry ? (
-        <View className="ml-2 flex-row items-center gap-2">
+        // The actions keep their size; the text column beside them gives way.
+        <View className="ml-2 shrink-0 flex-row items-center gap-2">
           <TouchableOpacity
             onPress={onRetry}
-            className="items-center justify-center rounded-full bg-primary-500 px-3 py-1.5"
+            disabled={busy}
+            className="shrink-0 items-center justify-center rounded-full bg-primary-500 px-3 py-1.5"
             testID="active-download-retry"
           >
-            <Text className="text-xs font-medium text-white">{t('common.resume')}</Text>
+            <Text className="shrink-0 text-xs font-medium text-white">{t('common.resume')}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={onCancel}
             disabled={busy}
-            className="items-center justify-center rounded-full bg-neutral-200 px-3 py-1.5 dark:bg-neutral-700"
+            style={busy ? ACTION_PENDING : undefined}
+            className="shrink-0 items-center justify-center rounded-full bg-neutral-200 px-3 py-1.5 dark:bg-neutral-700"
             testID="active-download-delete"
           >
-            <Text className="text-xs font-medium text-neutral-600 dark:text-neutral-300">
+            <Text className="shrink-0 text-xs font-medium text-neutral-600 dark:text-neutral-300">
               {t('common.delete')}
             </Text>
           </TouchableOpacity>
         </View>
       ) : (
-        <View className="ml-2 flex-row items-center gap-2">
+        <View className="ml-2 shrink-0 flex-row items-center gap-2">
           <TouchableOpacity
             onPress={onPause}
             disabled={busy || task.status !== 'downloading'}
-            className="items-center justify-center rounded-full bg-neutral-200 px-3 py-1.5 dark:bg-neutral-700"
+            style={busy || task.status !== 'downloading' ? ACTION_PENDING : undefined}
+            className="shrink-0 items-center justify-center rounded-full bg-neutral-200 px-3 py-1.5 dark:bg-neutral-700"
             testID="active-download-pause"
           >
-            <Text className="text-xs font-medium text-neutral-600 dark:text-neutral-300">
+            <Text className="shrink-0 text-xs font-medium text-neutral-600 dark:text-neutral-300">
               {t('common.pause')}
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={onCancel}
             disabled={busy || task.status === 'cancelled'}
-            className="items-center justify-center rounded-full bg-neutral-200 px-3 py-1.5 dark:bg-neutral-700"
+            style={busy || task.status === 'cancelled' ? ACTION_PENDING : undefined}
+            className="shrink-0 items-center justify-center rounded-full bg-neutral-200 px-3 py-1.5 dark:bg-neutral-700"
             testID="active-download-cancel"
           >
-            <Text className="text-xs font-medium text-neutral-600 dark:text-neutral-300">
-              {busy ? '…' : t('common.cancel')}
+            {/* The label stays put while an action is pending: swapping it for
+                "…" is what shrank this button to less than a character. */}
+            <Text className="shrink-0 text-xs font-medium text-neutral-600 dark:text-neutral-300">
+              {t('common.cancel')}
             </Text>
           </TouchableOpacity>
         </View>

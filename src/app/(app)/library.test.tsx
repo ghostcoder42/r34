@@ -1,9 +1,10 @@
 import { Dimensions } from 'react-native';
 
-import { useActiveDownloadsStore } from '@/lib/stores/active-downloads-store';
+import { cancelDownload, retryDownload } from '@/lib/download/download-video';
+import { type ActiveDownload, useActiveDownloadsStore } from '@/lib/stores/active-downloads-store';
 import { useDownloadedStore } from '@/lib/stores/downloaded-store';
 import { useHistoryStore } from '@/lib/stores/history-store';
-import { act, fireEvent, render } from '@/lib/test-utils';
+import { act, fireEvent, render, waitFor } from '@/lib/test-utils';
 
 import Library from './library';
 
@@ -172,5 +173,137 @@ describe('Library screen', () => {
 
     // The class lives on the row's view (NativeWind turns it into style).
     expect(String(getByTestId('download-row').props.className)).toMatch(/\bbg-white\b/);
+  });
+});
+
+describe('Library screen — active download rows', () => {
+  const MB = 1024 * 1024;
+  const task = (overrides: Partial<ActiveDownload> = {}): ActiveDownload => ({
+    baseId: '7',
+    title: 'Downloading video',
+    thumbnail: '',
+    videoUrl: 'https://cdn.example/7_720p.mp4',
+    videoId: '7_720p',
+    quality: '720p',
+    progress: 0.25,
+    status: 'downloading',
+    startedAt: 1,
+    totalBytesWritten: 12 * MB,
+    totalBytesExpected: 48 * MB,
+    ...overrides,
+  });
+
+  /** A promise the test settles by hand — a transfer that is still running. */
+  const deferred = <T,>() => {
+    let settle!: (value: T) => void;
+    const promise = new Promise<T>((resolve) => {
+      settle = resolve;
+    });
+    return { promise, settle };
+  };
+
+  beforeEach(() => {
+    (retryDownload as jest.Mock).mockReset();
+    (retryDownload as jest.Mock).mockResolvedValue(true);
+  });
+
+  it('shows the title, the quality and the bytes so far', async () => {
+    useActiveDownloadsStore.setState({ tasks: { 7: task() } });
+    const { getByTestId, getByText } = await render(<Library />);
+
+    expect(getByText('Downloading video')).toBeTruthy();
+    expect(getByText('Downloading · 25%')).toBeTruthy();
+    expect(getByTestId('active-download-meta')).toHaveTextContent('720p · 12.0 MB / 48.0 MB');
+  });
+
+  it('shows what is on disk while the total is unknown', async () => {
+    useActiveDownloadsStore.setState({
+      tasks: { 7: task({ progress: -1, totalBytesExpected: 0 }) },
+    });
+    const { getByTestId } = await render(<Library />);
+
+    expect(getByTestId('active-download-meta')).toHaveTextContent('720p · 12.0 MB');
+  });
+
+  it('leaves the meta line out until anything is known', async () => {
+    useActiveDownloadsStore.setState({
+      tasks: {
+        7: task({
+          status: 'preparing',
+          videoUrl: undefined,
+          quality: undefined,
+          progress: 0,
+          totalBytesWritten: undefined,
+          totalBytesExpected: undefined,
+        }),
+      },
+    });
+    const { queryByTestId } = await render(<Library />);
+
+    expect(queryByTestId('active-download-meta')).toBeNull();
+  });
+
+  it('keeps Pause and Cancel usable while a resumed download runs', async () => {
+    // Like the real retry while the transfer runs: the task leaves "paused"
+    // at once, but the promise settles only once the whole download has ended.
+    const retry = deferred<boolean>();
+    (retryDownload as jest.Mock).mockImplementation((baseId: string) => {
+      useActiveDownloadsStore.getState().setStatus(baseId, 'downloading');
+      return retry.promise;
+    });
+    useActiveDownloadsStore.setState({ tasks: { 7: task({ status: 'paused' }) } });
+    const { getByTestId } = await render(<Library />);
+
+    await fireEvent.press(getByTestId('active-download-retry'));
+
+    expect(getByTestId('active-download-pause')).toBeEnabled();
+    expect(getByTestId('active-download-cancel')).toBeEnabled();
+    expect(getByTestId('active-download-cancel')).toHaveTextContent('Cancel');
+
+    retry.settle(true);
+  });
+
+  it('keeps a failed task waiting until its retry has taken', async () => {
+    const retry = deferred<boolean>();
+    (retryDownload as jest.Mock).mockImplementation(() => retry.promise);
+    useActiveDownloadsStore.setState({ tasks: { 7: task({ status: 'error', error: 'boom' }) } });
+    const { getByTestId } = await render(<Library />);
+
+    await fireEvent.press(getByTestId('active-download-retry'));
+
+    expect(getByTestId('active-download-retry')).toBeDisabled();
+    expect(getByTestId('active-download-delete')).toBeDisabled();
+
+    // The retry failed for good: the row is actionable again.
+    retry.settle(false);
+    await waitFor(() => expect(getByTestId('active-download-retry')).toBeEnabled());
+  });
+
+  it('keeps the Cancel label while the cancel is pending', async () => {
+    const cancel = deferred<void>();
+    (cancelDownload as jest.Mock).mockImplementation(() => cancel.promise);
+    useActiveDownloadsStore.setState({ tasks: { 7: task() } });
+    const { getByTestId } = await render(<Library />);
+
+    await fireEvent.press(getByTestId('active-download-cancel'));
+
+    expect(getByTestId('active-download-cancel')).toBeDisabled();
+    expect(getByTestId('active-download-cancel')).toHaveTextContent('Cancel');
+
+    cancel.settle();
+  });
+
+  it("doesn't let the actions shrink", async () => {
+    useActiveDownloadsStore.setState({ tasks: { 7: task() } });
+    const { getByTestId, getByText } = await render(<Library />);
+
+    for (const [id, label] of [
+      ['active-download-pause', 'Pause'],
+      ['active-download-cancel', 'Cancel'],
+    ]) {
+      // The group around the buttons, and each label inside them.
+      expect(String(getByTestId(id).parent?.props.className)).toMatch(/\bshrink-0\b/);
+      expect(String(getByText(label).props.className)).toMatch(/\bshrink-0\b/);
+    }
   });
 });
