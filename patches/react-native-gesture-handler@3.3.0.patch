@@ -1,0 +1,45 @@
+diff --git a/lib/module/components/ReanimatedSwipeable/ReanimatedSwipeable.js b/lib/module/components/ReanimatedSwipeable/ReanimatedSwipeable.js
+index 5f2f759d88efc1e0a75e0439bd2471e41a039e73..8dbe0ad65757fc57c9eebce0d8900e3e6d02b28d 100644
+--- a/lib/module/components/ReanimatedSwipeable/ReanimatedSwipeable.js
++++ b/lib/module/components/ReanimatedSwipeable/ReanimatedSwipeable.js
+@@ -14,6 +14,7 @@ const DRAG_TOSS = 0.05;
+ const DEFAULT_FRICTION = 1;
+ const DEFAULT_OVERSHOOT_FRICTION = 1;
+ const DEFAULT_DRAG_OFFSET = 10;
++const DEFAULT_FAIL_OFFSET = 10;
+ const DEFAULT_ENABLE_TRACKING_TWO_FINGER_GESTURE = false;
+ function useEventCallback(callback) {
+   const callbackRef = useRef(callback);
+@@ -340,6 +341,7 @@ const Swipeable = props => {
+     enabled: enabled ?? true,
+     enableTrackpadTwoFingerGesture: enableTrackpadTwoFingerGesture,
+     activeOffsetX: [dragOffsetFromRight, dragOffsetFromLeft],
++    failOffsetY: [-DEFAULT_FAIL_OFFSET, DEFAULT_FAIL_OFFSET],
+     simultaneousWith,
+     requireToFail,
+     block,
+diff --git a/src/components/ReanimatedSwipeable/ReanimatedSwipeable.tsx b/src/components/ReanimatedSwipeable/ReanimatedSwipeable.tsx
+index b62da83d89c2ad3fbfb1969adc7f2bb3b105083a..761851439e72bcc033c06152ebbc60bd7de17681 100644
+--- a/src/components/ReanimatedSwipeable/ReanimatedSwipeable.tsx
++++ b/src/components/ReanimatedSwipeable/ReanimatedSwipeable.tsx
+@@ -44,6 +44,9 @@ const DRAG_TOSS = 0.05;
+ const DEFAULT_FRICTION = 1;
+ const DEFAULT_OVERSHOOT_FRICTION = 1;
+ const DEFAULT_DRAG_OFFSET = 10;
++// As far as a finger may drift along Y while the drag still counts as a
++// horizontal swipe; beyond it the pan fails and the list scrolls instead.
++const DEFAULT_FAIL_OFFSET = 10;
+ const DEFAULT_ENABLE_TRACKING_TWO_FINGER_GESTURE = false;
+ 
+ function useEventCallback<Args extends unknown[]>(
+@@ -606,6 +609,10 @@ const Swipeable = (props: SwipeableProps) => {
+         typeof dragOffsetFromRight,
+         typeof dragOffsetFromLeft,
+       ],
++      // A mostly-vertical drag (scrolling the list) must never claim the row:
++      // failing on Y is checked before activation on X, so a swipe that has
++      // drifted further along Y than this can only scroll.
++      failOffsetY: [-DEFAULT_FAIL_OFFSET, DEFAULT_FAIL_OFFSET],
+       simultaneousWith,
+       requireToFail,
+       block,
