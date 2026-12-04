@@ -20,7 +20,7 @@ const mockMenu = {
     actions?: {
       id: string;
       title: string;
-      attributes?: { disabled?: boolean };
+      attributes?: { disabled?: boolean; destructive?: boolean };
       subactions?: { id?: string; title: string }[];
     }[];
     onPressAction?: (e: { nativeEvent: { event: string } }) => void;
@@ -388,5 +388,25 @@ describe('VideoTile — context menu actions', () => {
     mockMenu.lastProps.onPressAction?.({ nativeEvent: { event: 'download' } });
 
     expect(mockRetryDownload).toHaveBeenCalledWith('1');
+  });
+
+  it("adds a destructive 'remove-history' entry last when the caller offers removal", async () => {
+    const onRemove = jest.fn();
+    await render(<VideoTile item={item} onRemove={onRemove} />);
+
+    const actions = mockMenu.lastProps.actions ?? [];
+    expect(actions.map((a) => a.id)).toEqual([
+      'favorite',
+      'download',
+      'follow',
+      'share',
+      'remove-history',
+    ]);
+    const remove = actions.at(-1);
+    expect(remove?.title).toBe('Remove from history');
+    expect(remove?.attributes?.destructive).toBe(true);
+
+    mockMenu.lastProps.onPressAction?.({ nativeEvent: { event: 'remove-history' } });
+    expect(onRemove).toHaveBeenCalledTimes(1);
   });
 });

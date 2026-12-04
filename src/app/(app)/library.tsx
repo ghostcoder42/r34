@@ -21,7 +21,7 @@ import { useHistoryStore } from '@/lib/stores/history-store';
 
 function HistoryTab(): React.ReactElement {
   const t = useTranslate();
-  const { history, clearHistory } = useHistoryStore();
+  const { history, clearHistory, removeHistory } = useHistoryStore();
   const numColumns = useColumns();
   const [refreshing, setRefreshing] = React.useState(false);
 
@@ -44,7 +44,9 @@ function HistoryTab(): React.ReactElement {
         key={numColumns}
         data={history}
         numColumns={numColumns}
-        renderItem={({ item }) => <VideoTile item={item} />}
+        // The tile's long-press menu gets a "Remove from history" entry;
+        // Clear All above stays the bulk action.
+        renderItem={({ item }) => <VideoTile item={item} onRemove={() => removeHistory(item.id)} />}
         keyExtractor={(item) => item.id}
         refreshing={refreshing}
         onRefresh={() => {
@@ -106,34 +108,42 @@ function DownloadRow({
         href={{ pathname: '/post/[id]', params: { id: baseId, slug: item.slug ?? '' } }}
         asChild
       >
-        <TouchableOpacity className="flex-row items-center px-4 py-2" activeOpacity={0.7}>
-          <View className="mr-3">
-            <Image
-              source={{ uri: item.thumbnail }}
-              className="h-16 w-28 rounded bg-neutral-200 dark:bg-neutral-800"
-              contentFit="cover"
-            />
-            {isFav ? (
-              <View className="absolute right-1 top-1 rounded-full bg-primary-500 px-1 py-0.5">
-                <Text className="text-[10px] text-white">♥</Text>
-              </View>
-            ) : null}
-          </View>
-          <View className="flex-1">
-            <Text
-              className="text-neutral-900 dark:text-neutral-100 text-sm font-medium"
-              numberOfLines={2}
-            >
-              {item.title}
-            </Text>
-            {item.uploader ? (
-              <Text className="text-neutral-500 dark:text-neutral-400 text-xs">
-                {t('library.by_uploader', { uploader: item.uploader })}
+        <TouchableOpacity activeOpacity={0.7}>
+          {/* Opaque, like the page: Swipeable paints the swipe actions UNDER
+              this row (they fill the row, behind its children), so a see-through
+              row left the delete button showing all the time. */}
+          <View
+            testID="download-row"
+            className="flex-row items-center bg-white px-4 py-2 dark:bg-neutral-900"
+          >
+            <View className="mr-3">
+              <Image
+                source={{ uri: item.thumbnail }}
+                className="h-16 w-28 rounded bg-neutral-200 dark:bg-neutral-800"
+                contentFit="cover"
+              />
+              {isFav ? (
+                <View className="absolute right-1 top-1 rounded-full bg-primary-500 px-1 py-0.5">
+                  <Text className="text-[10px] text-white">♥</Text>
+                </View>
+              ) : null}
+            </View>
+            <View className="flex-1">
+              <Text
+                className="text-neutral-900 dark:text-neutral-100 text-sm font-medium"
+                numberOfLines={2}
+              >
+                {item.title}
               </Text>
-            ) : null}
-            <Text className="text-neutral-500 dark:text-neutral-400 text-xs">
-              {item.quality} · {formatBytes(item.size)} · {formatDate(item.downloadedAt)}
-            </Text>
+              {item.uploader ? (
+                <Text className="text-neutral-500 dark:text-neutral-400 text-xs">
+                  {t('library.by_uploader', { uploader: item.uploader })}
+                </Text>
+              ) : null}
+              <Text className="text-neutral-500 dark:text-neutral-400 text-xs">
+                {item.quality} · {formatBytes(item.size)} · {formatDate(item.downloadedAt)}
+              </Text>
+            </View>
           </View>
         </TouchableOpacity>
       </Link>
@@ -383,11 +393,18 @@ const TABS: {
   { key: 'favorites', emoji: '❤️', tx: 'favorites.title' },
 ];
 
+/** The tab the screen opens on. */
+const DEFAULT_TAB: Tab = 'downloads';
+const DEFAULT_PAGE = TABS.findIndex((tab) => tab.key === DEFAULT_TAB);
+
 export default function Library(): React.ReactElement {
   const t = useTranslate();
-  const [activeTab, setActiveTab] = React.useState<Tab>('history');
+  const [activeTab, setActiveTab] = React.useState<Tab>(DEFAULT_TAB);
   const pagerRef = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
   const { width } = useWindowDimensions();
+  // Opening position, read once: ScrollView re-applies contentOffset whenever
+  // the prop changes, which would pull the pager back to the default page.
+  const [initialOffset] = React.useState(() => ({ x: DEFAULT_PAGE * width, y: 0 }));
 
   const goToPage = React.useCallback(
     (index: number) => {
@@ -406,6 +423,18 @@ export default function Library(): React.ReactElement {
     },
     [width, activeTab]
   );
+
+  // Read by the effect below without letting tab changes (which scroll on
+  // their own) re-trigger it.
+  const pageIndexRef = React.useRef(DEFAULT_PAGE);
+  pageIndexRef.current = TABS.findIndex((tab) => tab.key === activeTab);
+
+  // Pins the pager to the active page wherever contentOffset falls short: on
+  // mount for platforms that ignore it (web), and on a width change
+  // (rotation), when the page boundaries move but the offset stays.
+  React.useEffect(() => {
+    pagerRef.current?.scrollTo({ x: pageIndexRef.current * width, animated: false });
+  }, [width]);
 
   const renderTab = (tab: Tab) => {
     switch (tab) {
@@ -430,6 +459,9 @@ export default function Library(): React.ReactElement {
           <TouchableOpacity
             key={tab.key}
             onPress={() => goToPage(index)}
+            testID={`library-tab-${tab.key}`}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === tab.key }}
             className={`flex-1 items-center py-3 ${activeTab === tab.key ? 'border-b-2 border-primary-500' : ''}`}
           >
             <Text
@@ -443,10 +475,14 @@ export default function Library(): React.ReactElement {
 
       <ScrollView
         ref={pagerRef}
+        testID="library-pager"
         horizontal
         pagingEnabled
         showsHorizontalScrollIndicator={false}
         onMomentumScrollEnd={onMomentumScrollEnd}
+        // Opens on the default tab's page; a mount-time scrollTo alone would
+        // paint the first page for a frame first.
+        contentOffset={initialOffset}
         style={{ flex: 1 }}
       >
         {TABS.map((tab) => (

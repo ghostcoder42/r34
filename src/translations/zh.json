@@ -116,7 +116,8 @@
   "history": {
     "title": "历史",
     "empty": "暂无观看历史",
-    "clear_all": "全部清除"
+    "clear_all": "全部清除",
+    "remove": "删除这条历史"
   },
   "following": {
     "title": "关注",

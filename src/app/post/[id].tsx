@@ -1,7 +1,7 @@
 import { MenuView } from '@react-native-menu/menu';
 import { Link, Stack, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import * as React from 'react';
-import { TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { PixelRatio, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { showMessage } from 'react-native-flash-message';
 import Animated, {
   useAnimatedScrollHandler,
@@ -11,6 +11,7 @@ import Animated, {
 
 import { useVideoDetail } from '@/api/video-queries';
 import { GesturePlayer } from '@/components/player/gesture-player';
+import { inlineBandLayout } from '@/components/player/player-shared';
 import { ActivityIndicator, Button, FocusAwareStatusBar, Text } from '@/components/ui';
 import { Share as ShareIcon } from '@/components/ui/icons';
 import { usePostPlayer } from '@/lib/hooks/use-post-player';
@@ -24,9 +25,6 @@ import type { VideoDetail } from '@/lib/r34/types';
 import { baseIdOf, useDownloadedStore } from '@/lib/stores/downloaded-store';
 import { useFavoritesStore } from '@/lib/stores/favorites-store';
 import { useHistoryStore } from '@/lib/stores/history-store';
-
-/** Top offset of the pinned inline player: clears the transparent header (mt-14). */
-const PLAYER_TOP = 56;
 
 /** GesturePlayer fills its animated frame (inline band ↔ fullscreen). */
 const PLAYER_FILL = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } as const;
@@ -227,14 +225,18 @@ export default function Post(): React.ReactElement | null {
     }
   }, [data, addHistory]);
 
-  // Pinned inline player (16:9 under the transparent header), rendered LAST
-  // so its absolute surface paints above the scroll content. Fullscreen is a
-  // style change only — the same instance (and playback) survives. In inline
-  // mode the band tracks scrollY: it sits under the header at rest and slides
-  // off the top as the page scrolls, exactly like in-flow content (a fixed
-  // band covers ~86% of a landscape tablet, leaving a tiny scrollable strip).
+  // Inline player: a 16:9 band right below the header, rendered LAST so its
+  // absolute surface paints above the scroll content. Fullscreen is a style
+  // change only — the same instance (and playback) survives. In inline mode
+  // the band tracks scrollY: it slides off the top as the page scrolls, behind
+  // the header, exactly like in-flow content (a fixed band covers ~86% of a
+  // landscape tablet, leaving a tiny scrollable strip). The band keeps a small
+  // gutter on each window edge and is snapped to whole device pixels;
+  // fullscreen stays edge-to-edge.
   const { width } = useWindowDimensions();
-  const inlineHeight = Math.round((width * 9) / 16);
+  const band = inlineBandLayout(width, PixelRatio.get());
+  const inlineHeight = band.height;
+  const bandSide = band.side;
   const fullscreen = player.fullscreen;
 
   const scrollYSV = useSharedValue(0);
@@ -248,19 +250,20 @@ export default function Post(): React.ReactElement | null {
     if (fullscreen) {
       return { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 100 };
     }
-    // Rest: top edge at PLAYER_TOP. Fully scrolled: top edge at -inlineHeight
-    // (band hugs y ≤ 0, outside touch reach but inside the parent bounds).
-    const translateY = Math.max(PLAYER_TOP - scrollYSV.value, -inlineHeight);
+    // Rest: top edge at 0, flush under the header. Fully scrolled: top edge at
+    // -inlineHeight (band hugs y ≤ 0, outside touch reach but inside the
+    // parent bounds).
+    const translateY = Math.max(-scrollYSV.value, -inlineHeight);
     return {
       position: 'absolute',
       top: 0,
-      left: 0,
-      right: 0,
+      left: bandSide,
+      right: bandSide,
       height: inlineHeight,
       zIndex: 10,
       transform: [{ translateY }],
     };
-  }, [fullscreen, inlineHeight]);
+  }, [fullscreen, inlineHeight, bandSide]);
 
   if (isPending && !data) {
     return (
@@ -292,14 +295,10 @@ export default function Post(): React.ReactElement | null {
 
   return (
     <View className="flex-1 bg-white dark:bg-black">
-      <Stack.Screen
-        options={{
-          title: data.title || '',
-          headerTransparent: true,
-          headerTintColor: 'white',
-          headerBlurEffect: 'dark',
-        }}
-      />
+      {/* The standard, theme-following header, like every other screen. It
+          used to be transparent over a dark strip with a white tint, so that
+          the band could slide beneath it — a dark bar on a light page. */}
+      <Stack.Screen options={{ title: data.title || '' }} />
       <FocusAwareStatusBar />
 
       <Animated.ScrollView
@@ -308,9 +307,8 @@ export default function Post(): React.ReactElement | null {
         onScroll={onScroll}
         scrollEventThrottle={16}
       >
-        {!player.fullscreen && (
-          <View style={{ height: PLAYER_TOP + inlineHeight }} className="w-full bg-neutral-900" />
-        )}
+        {/* Reserves the inline band's room in the scroll content. */}
+        {!player.fullscreen && <View style={{ height: inlineHeight }} />}
         <VideoActionBar data={data} player={player} />
 
         <View className="p-4">
@@ -450,9 +448,9 @@ export default function Post(): React.ReactElement | null {
         <View
           style={{
             position: 'absolute',
-            top: PLAYER_TOP,
-            left: 0,
-            right: 0,
+            top: 0,
+            left: bandSide,
+            right: bandSide,
             height: inlineHeight,
             zIndex: 10,
           }}
