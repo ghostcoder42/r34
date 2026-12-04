@@ -123,7 +123,8 @@
     "title": "Siguiendo",
     "empty": "No sigues a nadie",
     "unfollow": "Dejar de seguir",
-    "follow": "Seguir"
+    "follow": "Seguir",
+    "following": "Siguiendo"
   },
   "post": {
     "video_removed": "Este vídeo ha sido eliminado del sitio",

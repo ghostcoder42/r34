@@ -1,4 +1,3 @@
-import { MenuView } from '@react-native-menu/menu';
 import { Link, Stack, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
 import * as React from 'react';
 import { PixelRatio, TouchableOpacity, View, useWindowDimensions } from 'react-native';
@@ -12,15 +11,15 @@ import Animated, {
 import { useVideoDetail } from '@/api/video-queries';
 import { GesturePlayer } from '@/components/player/gesture-player';
 import { inlineBandLayout } from '@/components/player/player-shared';
+import { ShareButton } from '@/components/share-button';
 import { ActivityIndicator, Button, FocusAwareStatusBar, Text } from '@/components/ui';
-import { Share as ShareIcon } from '@/components/ui/icons';
 import { usePostPlayer } from '@/lib/hooks/use-post-player';
-import { useVideoShare } from '@/lib/hooks/use-video-share';
 import { useTranslate } from '@/lib/i18n';
 import { endVideoOpen } from '@/lib/navigation/open-guard';
 import { artistChipLabel } from '@/lib/r34/artists';
 import { fetchErrorMessage } from '@/lib/r34/fetch-error';
 import { toOfflineDetail } from '@/lib/r34/offline-detail';
+import { buildVideoUrl } from '@/lib/r34/scraper';
 import type { VideoDetail } from '@/lib/r34/types';
 import { baseIdOf, useDownloadedStore } from '@/lib/stores/downloaded-store';
 import { useFavoritesStore } from '@/lib/stores/favorites-store';
@@ -112,26 +111,6 @@ function FavoriteButton({ data }: { data: VideoDetail }): React.ReactElement {
     >
       <Text className="text-sm">{isFav ? '♥ Favorited' : '♡ Favorite'}</Text>
     </TouchableOpacity>
-  );
-}
-
-/** Share pill: taps open a menu with "Share to apps…" and "Copy link". */
-function ShareButton({ data }: { data: VideoDetail }): React.ReactElement {
-  const share = useVideoShare(data);
-
-  return (
-    <MenuView
-      actions={share.actions}
-      onPressAction={({ nativeEvent }) => share.runAction(nativeEvent.event)}
-    >
-      <View
-        accessibilityRole="button"
-        className="flex-row items-center gap-1.5 rounded-full border border-neutral-300 px-3 py-1.5 dark:border-neutral-700"
-      >
-        <ShareIcon width={16} height={16} />
-        <Text className="text-sm">{share.title}</Text>
-      </View>
-    </MenuView>
   );
 }
 
@@ -318,7 +297,7 @@ export default function Post(): React.ReactElement | null {
             <Text className="text-xl font-bold text-neutral-900 dark:text-white">{data.title}</Text>
             <View className="mt-3 flex-row flex-wrap items-center gap-4">
               <FavoriteButton data={data} />
-              <ShareButton data={data} />
+              <ShareButton url={buildVideoUrl(data.id, data.slug)} title={data.title} />
             </View>
           </View>
 
@@ -330,8 +309,9 @@ export default function Post(): React.ReactElement | null {
                   pathname: '/model/[slug]',
                   // Navigate with the real site slug from the scraper —
                   // deriving it from the display name 404s for names like
-                  // "OpenNSFW (VA)" (actual slug: "opennsfw").
-                  params: { slug: artist.slug },
+                  // "OpenNSFW (VA)" (actual slug: "opennsfw"). The display
+                  // name rides along for the artist page's title and actions.
+                  params: { slug: artist.slug, name: artist.name },
                 }}
                 asChild
               >

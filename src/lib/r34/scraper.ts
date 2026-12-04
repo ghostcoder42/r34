@@ -472,3 +472,8 @@ function appendOrientation(url: string): string {
 export function buildVideoUrl(id: string, slug: string): string {
   return `${BASE_URL}/video/${id}/${slug}/`;
 }
+
+/** An artist's page on the site, without the list's paging or orientation. */
+export function buildModelUrl(slug: string): string {
+  return `${BASE_URL}/models/${slug}/`;
+}

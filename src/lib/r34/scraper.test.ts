@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { useOrientationStore } from '@/lib/stores/orientation-store';
 import {
   buildListUrl,
+  buildModelUrl,
   buildVideoUrl,
   fetchPage,
   hasNextListPage,
@@ -481,6 +482,12 @@ describe('scraper', () => {
       expect(buildVideoUrl('12345', 'test-video')).toBe(
         'https://rule34video.com/video/12345/test-video/'
       );
+    });
+  });
+
+  describe('buildModelUrl', () => {
+    it("builds an artist's page URL", () => {
+      expect(buildModelUrl('momotdart')).toBe('https://rule34video.com/models/momotdart/');
     });
   });
 

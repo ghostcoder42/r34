@@ -4,16 +4,25 @@ import * as React from 'react';
 import { ActivityIndicator, TouchableOpacity, View } from 'react-native';
 
 import { useModelVideos } from '@/api/video-queries';
+import { FollowButton } from '@/components/follow-button';
+import { ShareButton } from '@/components/share-button';
 import { FocusAwareStatusBar, SafeAreaView, Text } from '@/components/ui';
 import { VideoTile } from '@/components/video-tile';
 import { flattenUniquePages } from '@/lib/flatten-pages';
 import { useColumns } from '@/lib/hooks/use-columns';
 import { useFetchErrorToast } from '@/lib/hooks/use-fetch-error-toast';
 import { fetchErrorMessage } from '@/lib/r34/fetch-error';
+import { buildModelUrl } from '@/lib/r34/scraper';
 import type { VideoListItem } from '@/lib/r34/types';
+import { useFollowingStore } from '@/lib/stores/following-store';
 
 export default function ModelPage(): React.ReactElement {
-  const { slug } = useLocalSearchParams<{ slug: string }>();
+  // `name` rides along from the video page's artist chip; a site deep link
+  // carries the slug alone, so fall back to it.
+  const { slug, name } = useLocalSearchParams<{ slug: string; name?: string }>();
+  const displayName = name || slug?.replace(/-/g, ' ') || 'Model';
+  const { isFollowing, follow, unfollow } = useFollowingStore();
+  const followed = isFollowing(slug, 'artist');
   const numColumns = useColumns();
 
   const {
@@ -45,15 +54,13 @@ export default function ModelPage(): React.ReactElement {
   const ListHeaderComponent = React.useCallback(
     () => (
       <View className="border-b border-neutral-200 bg-white px-4 py-6 dark:border-neutral-800 dark:bg-neutral-900">
-        <Text className="text-2xl font-bold text-neutral-900 dark:text-white">
-          {slug?.replace(/-/g, ' ') || 'Model'}
-        </Text>
+        <Text className="text-2xl font-bold text-neutral-900 dark:text-white">{displayName}</Text>
         <Text className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
           {videos.length} videos
         </Text>
       </View>
     ),
-    [slug, videos.length]
+    [displayName, videos.length]
   );
 
   if (isError && videos.length === 0) {
@@ -76,7 +83,26 @@ export default function ModelPage(): React.ReactElement {
 
   return (
     <SafeAreaView className="flex-1 bg-white dark:bg-neutral-900">
-      <Stack.Screen options={{ title: slug?.replace(/-/g, ' ') || 'Model' }} />
+      <Stack.Screen
+        options={{
+          title: displayName,
+          headerRight: () => (
+            <View className="mr-2 flex-row items-center">
+              <FollowButton
+                followed={followed}
+                onPress={() => {
+                  if (followed) {
+                    unfollow(slug, 'artist');
+                  } else {
+                    follow(displayName, slug, 'artist');
+                  }
+                }}
+              />
+              <ShareButton url={buildModelUrl(slug)} title={displayName} />
+            </View>
+          ),
+        }}
+      />
       <FocusAwareStatusBar />
       <FlashList
         key={numColumns}

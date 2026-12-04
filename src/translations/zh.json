@@ -123,7 +123,8 @@
     "title": "关注",
     "empty": "未关注任何人",
     "unfollow": "取消关注",
-    "follow": "关注"
+    "follow": "关注",
+    "following": "已关注"
   },
   "post": {
     "video_removed": "当前视频已被网站删除",
