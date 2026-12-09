@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, Pressable, TouchableOpacity } from 'react-native';
 
 import { AppIconItem } from '@/components/settings/app-icon-item';
+import { Item } from '@/components/settings/item';
 import { ItemsContainer } from '@/components/settings/items-container';
 import { LanguageItem } from '@/components/settings/language-item';
 import { ThemeItem } from '@/components/settings/theme-item';
@@ -17,8 +18,9 @@ import { LOCK_TIMEOUT_OPTIONS, useSecuritySettings } from '@/lib/hooks/use-secur
 import { useUpdateCheck } from '@/lib/hooks/use-update-check';
 import { useVideoAutoplay } from '@/lib/hooks/use-video-autoplay';
 import { useTranslate } from '@/lib/i18n';
+import { activeFilterCount } from '@/lib/r34/list-filters';
 import { useDownloadedStore } from '@/lib/stores/downloaded-store';
-import { ORIENTATIONS, useOrientationStore } from '@/lib/stores/orientation-store';
+import { useListFilterStore } from '@/lib/stores/list-filter-store';
 import { useTabConfigStore } from '@/lib/stores/tab-config-store';
 import { useColorScheme } from 'nativewind';
 
@@ -79,9 +81,7 @@ export default function Settings() {
   const iconColor = colorScheme === 'dark' ? colors.neutral[400] : colors.neutral[500];
   const { tabs, setTab } = useTabConfigStore();
   const clearDownloads = useDownloadedStore((s) => s.clearAll);
-  const orientation = useOrientationStore((s) => s.selectedIds);
-  const toggleOrientation = useOrientationStore((s) => s.toggle);
-  const clearOrientation = useOrientationStore((s) => s.clear);
+  const activeFilters = useListFilterStore((s) => activeFilterCount(s.filters));
   const { appLock, setAppLock, lockTimeoutMs, setLockTimeoutMs, hidePreview, setHidePreview } =
     useSecuritySettings();
   const [biometricsAvailable, setBiometricsAvailable] = useState(false);
@@ -276,43 +276,19 @@ export default function Settings() {
               </View>
             </View>
 
-            {/* Content orientation (multi-select, applied via the flag1 URL param) */}
-            <View className="pt-2">
-              <View className="flex-row items-center justify-between">
-                <Text
-                  className="text-neutral-900 dark:text-neutral-100 pb-1 text-lg"
-                  tx="settings.orientation"
-                />
-                {orientation.length > 0 ? (
-                  <TouchableOpacity onPress={clearOrientation} className="pb-1">
-                    <Text className="text-primary-500 text-xs" tx="settings.show_all" />
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-              <View className="rounded-md border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-800">
-                {ORIENTATIONS.map((o) => {
-                  const selected = orientation.includes(o.id);
-                  return (
-                    <TouchableOpacity
-                      key={o.id}
-                      onPress={() => toggleOrientation(o.id)}
-                      className="flex-row items-center justify-between px-4 py-3"
-                    >
-                      <Text className="text-neutral-900 dark:text-neutral-100">{o.label}</Text>
-                      <View
-                        className={`h-5 w-5 items-center justify-center rounded border-2 ${selected ? 'border-primary-500 bg-primary-500' : 'border-neutral-300 dark:border-neutral-600'}`}
-                      >
-                        {selected ? <Text className="text-xs font-bold text-white">✓</Text> : null}
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-              <Text
-                className="text-neutral-500 dark:text-neutral-400 mt-1 px-1 text-xs"
-                tx="settings.orientation_desc"
+            {/* Content filters: the site's own, on their own screen */}
+            <ItemsContainer title="settings.content">
+              <Item
+                text="filters.title"
+                value={
+                  activeFilters > 0
+                    ? t('filters.summary_on', { count: activeFilters })
+                    : t('filters.summary_off')
+                }
+                onPress={() => router.push('/filters')}
+                testID="settings-filters"
               />
-            </View>
+            </ItemsContainer>
 
             {/* Open site links in-app (Android): domain needs manual approval */}
             {Platform.OS === 'android' ? (

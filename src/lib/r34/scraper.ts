@@ -5,7 +5,8 @@ import {
   classifyTransportError,
   httpErrorDetail,
 } from '@/lib/r34/fetch-error';
-import { getOrientationFlag1 } from '@/lib/stores/orientation-store';
+import { listFilterQuery } from '@/lib/r34/list-filters';
+import { useListFilterStore } from '@/lib/stores/list-filter-store';
 import type { VideoDetail, VideoFormat, VideoListItem } from './types';
 
 const BASE_URL = 'https://rule34video.com';
@@ -454,19 +455,24 @@ export function buildListUrl(params: {
     url = `${BASE_URL}/latest-updates/${page}/`;
   }
 
-  // Apply the user's orientation selection. The site's `?flag1=` param accepts
-  // a comma-joined list and produces the exact same multi-select result as its
-  // own category_group_id cookie — but as a URL param it isn't stripped by the
-  // platform networking layer (a manual Cookie header is). This is the single
-  // place orientation enters the request, so every list is filtered.
-  return appendOrientation(url);
+  // A member's own page is left as it is. The site offers no filters there
+  // and ignores the type groups on it, so a profile always shows everything
+  // that member uploaded.
+  if (member) return url;
+
+  // Apply the user's filters. The site takes its own filter panel as query
+  // params (a `?flag1=` list gives the exact same multi-select result as its
+  // category_group_id cookie, and as a URL param it isn't stripped by the
+  // platform networking layer — a manual Cookie header is). This is the single
+  // place the filters enter a request, so every other list is filtered.
+  return appendFilters(url);
 }
 
-/** Appends `?flag1=<ids>` when the user has selected any orientation. */
-function appendOrientation(url: string): string {
-  const flag1 = getOrientationFlag1();
-  if (!flag1) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}flag1=${flag1}`;
+/** Appends the settings' filters as a query string, when any is set. */
+function appendFilters(url: string): string {
+  const query = listFilterQuery(useListFilterStore.getState().filters);
+  if (!query) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}${query}`;
 }
 
 export function buildVideoUrl(id: string, slug: string): string {

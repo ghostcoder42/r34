@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { useOrientationStore } from '@/lib/stores/orientation-store';
+import { DEFAULT_LIST_FILTERS } from '@/lib/r34/list-filters';
+import { useListFilterStore } from '@/lib/stores/list-filter-store';
 import {
   buildListUrl,
   buildModelUrl,
@@ -378,6 +379,11 @@ describe('scraper', () => {
   });
 
   describe('buildListUrl', () => {
+    // The filters are read when an address is built; leave them as they were.
+    afterEach(() => {
+      useListFilterStore.setState({ filters: DEFAULT_LIST_FILTERS });
+    });
+
     it('builds default URL', () => {
       expect(buildListUrl({})).toBe('https://rule34video.com/');
     });
@@ -433,26 +439,51 @@ describe('scraper', () => {
       );
     });
 
-    it('appends the multi-select orientation as ?flag1= on every list URL', () => {
-      useOrientationStore.setState({ selectedIds: ['192', '1821'] });
-      try {
-        expect(buildListUrl({ page: 1 })).toBe('https://rule34video.com/?flag1=192,1821');
-        expect(buildListUrl({ page: 2 })).toBe(
-          'https://rule34video.com/latest-updates/2/?flag1=192,1821'
-        );
-        expect(buildListUrl({ tags: '12345', page: 1 })).toBe(
-          'https://rule34video.com/tags/12345/1/?flag1=192,1821'
-        );
-        expect(buildListUrl({ search: 'zone' })).toBe(
-          'https://rule34video.com/search/zone/?flag1=192,1821'
-        );
-        // A URL that already carries a query takes "&".
-        expect(buildListUrl({ member: '233918', page: 2 })).toBe(
-          'https://rule34video.com/members/233918/?from_videos=2&flag1=192,1821'
-        );
-      } finally {
-        useOrientationStore.setState({ selectedIds: [] });
-      }
+    it('appends the content filters as a query on every list URL', () => {
+      useListFilterStore.setState({
+        filters: {
+          ...DEFAULT_LIST_FILTERS,
+          types: ['192'],
+          sources: ['1821'],
+          quality: '2',
+          duration: '60-300',
+          date: '3',
+          uploader: '1',
+          sort: 'rating',
+          categories: [{ id: '199', name: '3D' }],
+          blockedCategories: [{ id: '214', name: '2D' }],
+          blockedTags: [{ id: '23', name: 'sound' }],
+          blockedArtists: [{ id: '204', name: 'someone' }],
+        },
+      });
+      const query =
+        'flag1=192,1821&is_hd=2&duration_from=60&duration_to=300&post_date_from=3&flag2=1' +
+        '&sort_by=rating&category_ids=199&temp_skip_items=cat:214,tag:23,model:204';
+
+      expect(buildListUrl({ page: 1 })).toBe(`https://rule34video.com/?${query}`);
+      expect(buildListUrl({ page: 2 })).toBe(`https://rule34video.com/latest-updates/2/?${query}`);
+      expect(buildListUrl({ tags: '12345', page: 1 })).toBe(
+        `https://rule34video.com/tags/12345/1/?${query}`
+      );
+      expect(buildListUrl({ model: 'jackerman', page: 2 })).toBe(
+        `https://rule34video.com/models/jackerman/2/?${query}`
+      );
+      expect(buildListUrl({ search: 'zone' })).toBe(
+        `https://rule34video.com/search/zone/?${query}`
+      );
+    });
+
+    it("leaves a member's own page unfiltered, whatever the filters", () => {
+      // The site offers no filters on a profile and ignores the type groups
+      // there, so a profile always shows everything that member uploaded.
+      useListFilterStore.setState({
+        filters: { ...DEFAULT_LIST_FILTERS, types: ['192'], sort: 'rating' },
+      });
+
+      expect(buildListUrl({ member: '233918' })).toBe('https://rule34video.com/members/233918/');
+      expect(buildListUrl({ member: '233918', page: 2 })).toBe(
+        'https://rule34video.com/members/233918/?from_videos=2'
+      );
     });
   });
 

@@ -1,6 +1,6 @@
 jest.mock('@dev-plugins/react-query', () => ({ useReactQueryDevTools: jest.fn() }));
 
-// The orientation store reads its saved selection when it is created.
+// The filter store reads its saved filters when it is created.
 jest.mock('@/lib/storage', () => ({
   storage: { getString: jest.fn(() => undefined) },
   getItem: jest.fn(() => null),
@@ -21,7 +21,8 @@ import { join } from 'node:path';
 import { Text } from 'react-native';
 
 import { useVideos } from '@/api/video-queries';
-import { useOrientationStore } from '@/lib/stores/orientation-store';
+import { DEFAULT_LIST_FILTERS } from '@/lib/r34/list-filters';
+import { useListFilterStore } from '@/lib/stores/list-filter-store';
 import { act, cleanup, render, waitFor } from '@/lib/test-utils';
 
 import { APIProvider, queryClient } from './api-provider';
@@ -29,18 +30,18 @@ import { APIProvider, queryClient } from './api-provider';
 const loadFixture = (name: string) =>
   readFileSync(join(__dirname, '..', '..', '..', '__mocks__', 'fixtures', name), 'utf-8');
 
-/** Every query key that holds a site list, plus one that doesn't. */
+/** Every query key that holds a filtered site list, plus two that don't. */
 const listKeys = [
   ['videos', {}],
   ['modelVideos', { modelSlug: 'some-model' }],
-  ['memberVideos', { memberId: '7' }],
   ['search', 'query'],
   ['tagVideos', '5'],
 ];
+const memberKey = ['memberVideos', { memberId: '7' }];
 const videoPageKey = ['video', { id: '1', slug: 'some-video' }];
 
 const seedCache = () => {
-  for (const key of [...listKeys, videoPageKey]) {
+  for (const key of [...listKeys, memberKey, videoPageKey]) {
     queryClient.setQueryData(key, { seeded: key[0] });
   }
 };
@@ -48,7 +49,7 @@ const seedCache = () => {
 beforeEach(() => {
   jest.clearAllMocks();
   queryClient.clear();
-  useOrientationStore.setState({ selectedIds: [] });
+  useListFilterStore.setState({ filters: DEFAULT_LIST_FILTERS });
   mockFetchPage.mockResolvedValue(loadFixture('site-list.html'));
 });
 
@@ -61,12 +62,12 @@ afterEach(() => {
 });
 
 describe('APIProvider', () => {
-  it('drops every cached list once the orientation selection changes', async () => {
+  it('drops every cached filtered list once a filter changes', async () => {
     await render(<APIProvider>{null}</APIProvider>);
     seedCache();
 
     await act(async () => {
-      useOrientationStore.getState().toggle('2109');
+      useListFilterStore.getState().toggle('types', '2109');
     });
 
     for (const key of listKeys) {
@@ -74,19 +75,28 @@ describe('APIProvider', () => {
     }
   });
 
-  it('keeps what the filter does not concern: video pages, and lists while it stays the same', async () => {
+  it('keeps what the filters do not concern: member pages, video pages, and lists while the request stays the same', async () => {
     await render(<APIProvider>{null}</APIProvider>);
     seedCache();
 
-    // A new state object with the same (empty) selection.
+    // A new state object that asks the site for exactly the same thing.
     await act(async () => {
-      useOrientationStore.setState({ selectedIds: [] });
+      useListFilterStore.setState({ filters: { ...DEFAULT_LIST_FILTERS } });
     });
 
-    expect(queryClient.getQueryData(videoPageKey)).toEqual({ seeded: 'video' });
-    for (const key of listKeys) {
+    for (const key of [...listKeys, memberKey, videoPageKey]) {
       expect(queryClient.getQueryData(key)).toEqual({ seeded: key[0] });
     }
+
+    await act(async () => {
+      useListFilterStore.getState().set({ sort: 'rating' });
+    });
+
+    for (const key of listKeys) {
+      expect(queryClient.getQueryData(key)).toBeUndefined();
+    }
+    expect(queryClient.getQueryData(memberKey)).toEqual({ seeded: 'memberVideos' });
+    expect(queryClient.getQueryData(videoPageKey)).toEqual({ seeded: 'video' });
   });
 
   it('reloads the list on screen carrying the new filter', async () => {
@@ -104,7 +114,7 @@ describe('APIProvider', () => {
     expect(mockFetchPage.mock.calls[0][0]).toBe('https://rule34video.com/');
 
     await act(async () => {
-      useOrientationStore.getState().toggle('192');
+      useListFilterStore.getState().toggle('types', '192');
     });
 
     await waitFor(() => expect(mockFetchPage).toHaveBeenCalledTimes(2));
