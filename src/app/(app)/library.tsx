@@ -4,6 +4,8 @@ import { Link } from 'expo-router';
 import * as React from 'react';
 import { Alert, ScrollView, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 // RNGH v3: Swipeable moved out of the main export — now a subpath module.
+// Its pan only activates on X and never fails on Y, so a slightly diagonal
+// scroll could open the row; patches/ adds that missing criterion.
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 
 import { FocusAwareStatusBar } from '@/components/ui';

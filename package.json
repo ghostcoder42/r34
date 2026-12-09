@@ -141,5 +141,8 @@
   },
   "osMetadata": {
     "initVersion": "7.0.5"
+  },
+  "patchedDependencies": {
+    "react-native-gesture-handler@3.3.0": "patches/react-native-gesture-handler@3.3.0.patch"
   }
 }
