@@ -5,7 +5,7 @@ import { useColorScheme } from 'nativewind';
 import * as React from 'react';
 import type { FieldValues } from 'react-hook-form';
 import { useController } from 'react-hook-form';
-import { Platform, View } from 'react-native';
+import { Platform, View, useWindowDimensions } from 'react-native';
 import { Pressable, type PressableProps } from 'react-native';
 import type { SvgProps } from 'react-native-svg';
 import Svg, { Path } from 'react-native-svg';
@@ -70,7 +70,9 @@ function keyExtractor(item: OptionType) {
 
 export const Options = React.forwardRef<BottomSheetModal, OptionsProps>(
   ({ options, onSelect, value, testID }, ref) => {
-    const height = options.length * 70 + 100;
+    const { height: windowHeight } = useWindowDimensions();
+    // No taller than the screen — a long list scrolls inside its sheet.
+    const height = Math.min(options.length * 70 + 100, Math.round(windowHeight * 0.9));
     const snapPoints = React.useMemo(() => [height], [height]);
     const { colorScheme } = useColorScheme();
     const isDark = colorScheme === 'dark';
@@ -233,7 +235,7 @@ export function ControlledSelect<T extends FieldValues>(props: ControlledSelectP
   );
 }
 
-const Check = ({ ...props }: SvgProps) => (
+export const Check = ({ ...props }: SvgProps) => (
   <Svg
     width={25}
     height={24}
