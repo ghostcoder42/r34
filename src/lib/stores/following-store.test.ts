@@ -29,7 +29,12 @@ describe('following-store', () => {
 
       const { following } = useFollowingStore.getState();
       expect(following).toHaveLength(1);
-      expect(following[0]).toEqual({ name: 'Author Name', slug: 'author-name', followedAt: now });
+      expect(following[0]).toEqual({
+        kind: 'author',
+        name: 'Author Name',
+        slug: 'author-name',
+        followedAt: now,
+      });
 
       jest.restoreAllMocks();
     });
@@ -104,6 +109,77 @@ describe('following-store', () => {
       useFollowingStore.getState().unfollow('author');
 
       expect(useFollowingStore.getState().isFollowing('author')).toBe(false);
+    });
+  });
+
+  describe('artists', () => {
+    it('stores an artist with its kind', () => {
+      const now = 1700000000000;
+      jest.spyOn(Date, 'now').mockReturnValue(now);
+
+      useFollowingStore.getState().follow('Artist Name', 'artist-name', 'artist');
+
+      expect(useFollowingStore.getState().following[0]).toEqual({
+        kind: 'artist',
+        name: 'Artist Name',
+        slug: 'artist-name',
+        followedAt: now,
+      });
+      expect(JSON.parse(mockStorage.following_authors)[0].kind).toBe('artist');
+
+      jest.restoreAllMocks();
+    });
+
+    it('prevents duplicate artist follows by slug', () => {
+      useFollowingStore.getState().follow('Artist Name', 'artist-name', 'artist');
+      useFollowingStore.getState().follow('Renamed', 'artist-name', 'artist');
+
+      expect(useFollowingStore.getState().following).toHaveLength(1);
+    });
+
+    it('is only found when asked for as an artist', () => {
+      useFollowingStore.getState().follow('Artist Name', 'artist-name', 'artist');
+
+      expect(useFollowingStore.getState().isFollowing('artist-name', 'artist')).toBe(true);
+      expect(useFollowingStore.getState().isFollowing('artist-name')).toBe(false);
+    });
+
+    it('keeps an artist and an uploader with the same slug apart', () => {
+      useFollowingStore.getState().follow('Uploader', 'same', 'author');
+      useFollowingStore.getState().follow('Artist', 'same', 'artist');
+
+      useFollowingStore.getState().unfollow('same', 'author');
+
+      const { following, isFollowing } = useFollowingStore.getState();
+      expect(following).toHaveLength(1);
+      expect(following[0]).toMatchObject({ kind: 'artist', name: 'Artist' });
+      expect(isFollowing('same', 'artist')).toBe(true);
+    });
+
+    it('stops following an artist', () => {
+      useFollowingStore.getState().follow('Artist Name', 'artist-name', 'artist');
+
+      useFollowingStore.getState().unfollow('artist-name', 'artist');
+
+      expect(useFollowingStore.getState().following).toHaveLength(0);
+      expect(JSON.parse(mockStorage.following_authors)).toHaveLength(0);
+    });
+
+    it('reads follows saved before artists existed as uploaders', () => {
+      jest.isolateModules(() => {
+        const isolatedStorage: Record<string, string> = jest.requireMock('@/lib/storage').__store;
+        isolatedStorage.following_authors = JSON.stringify([
+          { name: 'Old Follow', slug: 'old', followedAt: 1 },
+        ]);
+
+        const isolated = jest.requireActual('./following-store') as {
+          useFollowingStore: typeof useFollowingStore;
+        };
+
+        expect(isolated.useFollowingStore.getState().following).toEqual([
+          { kind: 'author', name: 'Old Follow', slug: 'old', followedAt: 1 },
+        ]);
+      });
     });
   });
 });

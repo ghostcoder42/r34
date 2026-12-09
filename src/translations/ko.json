@@ -123,7 +123,8 @@
     "title": "팔로잉",
     "empty": "팔로우한 사용자가 없습니다",
     "unfollow": "팔로우 취소",
-    "follow": "팔로우"
+    "follow": "팔로우",
+    "following": "팔로잉 중"
   },
   "post": {
     "video_removed": "이 영상은 사이트에서 삭제되었습니다",

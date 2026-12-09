@@ -1,10 +1,17 @@
 import { FlashList } from '@shopify/flash-list';
-import { Link } from 'expo-router';
+import { type Href, Link } from 'expo-router';
 import type * as React from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 
 import { FocusAwareStatusBar } from '@/components/ui';
-import { useFollowingStore } from '@/lib/stores/following-store';
+import { type Followed, useFollowingStore } from '@/lib/stores/following-store';
+
+/** Where a followed entry opens: an uploader on their profile, an artist on their page. */
+function hrefOf(item: Followed): Href {
+  return item.kind === 'artist'
+    ? { pathname: '/model/[slug]', params: { slug: item.slug, name: item.name } }
+    : { pathname: '/author/[id]', params: { id: item.slug, name: item.name } };
+}
 
 export default function FollowingScreen(): React.ReactElement {
   const { following, unfollow } = useFollowingStore();
@@ -24,10 +31,7 @@ export default function FollowingScreen(): React.ReactElement {
         <FlashList
           data={following}
           renderItem={({ item }) => (
-            <Link
-              href={{ pathname: '/author/[id]', params: { id: item.slug, name: item.name } }}
-              asChild
-            >
+            <Link href={hrefOf(item)} asChild>
               <TouchableOpacity className="flex-row items-center justify-between px-4 py-3">
                 <View className="flex-row items-center">
                   <View className="mr-3 h-8 w-8 items-center justify-center rounded-full bg-neutral-200 dark:bg-neutral-700">
@@ -40,7 +44,7 @@ export default function FollowingScreen(): React.ReactElement {
                 <TouchableOpacity
                   onPress={(e) => {
                     e.stopPropagation();
-                    unfollow(item.slug);
+                    unfollow(item.slug, item.kind);
                   }}
                   className="rounded-full bg-neutral-200 px-3 py-1 dark:bg-neutral-700"
                 >
@@ -49,7 +53,7 @@ export default function FollowingScreen(): React.ReactElement {
               </TouchableOpacity>
             </Link>
           )}
-          keyExtractor={(item) => item.slug}
+          keyExtractor={(item) => `${item.kind}:${item.slug}`}
         />
       )}
     </View>

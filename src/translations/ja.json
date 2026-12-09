@@ -123,7 +123,8 @@
     "title": "フォロー",
     "empty": "フォロー中のユーザーはいません",
     "unfollow": "フォロー解除",
-    "follow": "フォロー"
+    "follow": "フォロー",
+    "following": "フォロー中"
   },
   "post": {
     "video_removed": "この動画はサイトから削除されました",

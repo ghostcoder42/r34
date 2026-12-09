@@ -123,7 +123,8 @@
     "title": "Following",
     "empty": "Not following anyone",
     "unfollow": "Unfollow",
-    "follow": "Follow"
+    "follow": "Follow",
+    "following": "Following"
   },
   "post": {
     "video_removed": "This video has been removed from the site",
