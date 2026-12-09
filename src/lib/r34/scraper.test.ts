@@ -6,6 +6,7 @@ import {
   buildListUrl,
   buildModelUrl,
   buildVideoUrl,
+  fetchFilterCandidates,
   fetchPage,
   hasNextListPage,
   parseMemberVideoList,
@@ -523,6 +524,80 @@ describe('scraper', () => {
         status: 403,
         detail: 'Access denied.',
       });
+    });
+  });
+
+  describe('fetchFilterCandidates', () => {
+    const realFetch = globalThis.fetch;
+    const reply = (payload: unknown) => {
+      const fetchMock = jest.fn(async (_url: string) => ({
+        ok: true,
+        text: async () => JSON.stringify(payload),
+      }));
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      return fetchMock;
+    };
+    afterEach(() => {
+      globalThis.fetch = realFetch;
+    });
+
+    it('calls each lookup at the address the site does', async () => {
+      const fetchMock = reply({ items: [] });
+
+      await fetchFilterCandidates('tags', ' blend ');
+      await fetchFilterCandidates('artists', 'jack & co');
+      await fetchFilterCandidates('categories');
+
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        'https://rule34video.com/tags_json.php?q=blend&id=true',
+        'https://rule34video.com/models_json.php?q=jack+%26+co',
+        'https://rule34video.com/categories_json.php',
+      ]);
+    });
+
+    it('asks for no term by leaving `q` out entirely', async () => {
+      // Live-verified: an empty `?q=` gets an empty reply from the site, and
+      // only a request without it gets the most used tags and artists.
+      const fetchMock = reply({ items: [] });
+
+      await fetchFilterCandidates('tags');
+      await fetchFilterCandidates('artists', '  ');
+      await fetchFilterCandidates('categories', '');
+
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        'https://rule34video.com/tags_json.php?id=true',
+        'https://rule34video.com/models_json.php',
+        'https://rule34video.com/categories_json.php',
+      ]);
+    });
+
+    it('keeps what the filters can use: a numeric id, a name and the video count', async () => {
+      // The shape the site answers with, totals as strings or numbers.
+      reply({
+        total_count: 5,
+        items: [
+          { id: '199', title: '3D', total: '173759', dir: '3d' },
+          { id: 92, title: 'MMD', total: 23947, dir: 'mmd' },
+          { id: 'futanari', title: 'futanari', total: '48363' }, // a tag without id=true
+          { id: '15', title: '   ' },
+          { title: 'no id' },
+          null,
+        ],
+        pagination: { more: 0 },
+      });
+
+      await expect(fetchFilterCandidates('categories')).resolves.toEqual([
+        { id: '199', title: '3D', total: 173759 },
+        { id: '92', title: 'MMD', total: 23947 },
+      ]);
+    });
+
+    it('comes back empty for a reply that is not a list', async () => {
+      reply({ error: 'nope' });
+      await expect(fetchFilterCandidates('tags', 'x')).resolves.toEqual([]);
+
+      reply([]);
+      await expect(fetchFilterCandidates('tags', 'x')).resolves.toEqual([]);
     });
   });
 });

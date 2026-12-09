@@ -477,3 +477,48 @@ export function buildVideoUrl(id: string, slug: string): string {
 export function buildModelUrl(slug: string): string {
   return `${BASE_URL}/models/${slug}/`;
 }
+
+/** A category, tag or artist as the site's filter lookups (`*_json.php`) list it. */
+export type FilterCandidate = { id: string; title: string; total: number };
+
+export type FilterCandidateKind = 'categories' | 'tags' | 'artists';
+
+/** Where the site answers each lookup — its artists are "models". */
+const FILTER_LOOKUPS: Record<FilterCandidateKind, string> = {
+  categories: '/categories_json.php',
+  tags: '/tags_json.php',
+  artists: '/models_json.php',
+};
+
+/**
+ * The site's own lookups for its filter panel. Asked without a term, each
+ * answers with the 30 most used; with one, with up to 30 whose name contains
+ * it. `id=true` is what makes tags come with numeric ids — the form
+ * `temp_skip_items` and `tag_ids` take (without it the id is a slug).
+ */
+export async function fetchFilterCandidates(
+  kind: FilterCandidateKind,
+  term = ''
+): Promise<FilterCandidate[]> {
+  const query = new URLSearchParams();
+  // No term means no `q` at all: the site answers an empty `?q=` with nothing.
+  if (term.trim()) query.set('q', term.trim());
+  if (kind === 'tags') query.set('id', 'true');
+  const params = query.toString();
+  const html = await fetchPage(`${BASE_URL}${FILTER_LOOKUPS[kind]}${params ? `?${params}` : ''}`);
+  return parseFilterCandidates(JSON.parse(html));
+}
+
+/** Keeps what the filter settings can use: a numeric id and a name. */
+function parseFilterCandidates(json: unknown): FilterCandidate[] {
+  const items = (json as { items?: unknown } | null)?.items;
+  if (!Array.isArray(items)) return [];
+  const candidates: FilterCandidate[] = [];
+  for (const entry of items) {
+    const { id, title, total } = (entry ?? {}) as Record<string, unknown>;
+    const numericId = String(id ?? '');
+    if (!/^\d+$/.test(numericId) || typeof title !== 'string' || !title.trim()) continue;
+    candidates.push({ id: numericId, title: title.trim(), total: Number(total) || 0 });
+  }
+  return candidates;
+}
