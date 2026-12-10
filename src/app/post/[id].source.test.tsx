@@ -10,16 +10,20 @@ const mockDownloadState = {
 // lifecycle manually (not used for source assertions, but the component
 // registers the effect on mount).
 
-jest.mock('expo-router', () => ({
-  Link: () => null,
-  Stack: { Screen: () => null },
-  useLocalSearchParams: jest.fn().mockReturnValue({ id: 'v1', slug: 'my-video' }),
-  useFocusEffect: (_cb: () => (() => void) | undefined) => undefined,
-  useNavigation: () => ({
-    addListener: jest.fn(() => jest.fn()),
-    setOptions: jest.fn(),
-  }),
-}));
+jest.mock('expo-router', () => {
+  const React: typeof import('react') = jest.requireActual('react');
+  return {
+    // Renders what it wraps, so the chips it navigates with can be found.
+    Link: ({ children }: { children?: React.ReactNode }) => children ?? null,
+    Stack: { Screen: () => null },
+    useLocalSearchParams: jest.fn().mockReturnValue({ id: 'v1', slug: 'my-video' }),
+    useFocusEffect: (_cb: () => (() => void) | undefined) => undefined,
+    useNavigation: () => ({
+      addListener: jest.fn(() => jest.fn()),
+      setOptions: jest.fn(),
+    }),
+  };
+});
 
 const mockPlayer = {
   playing: false,
@@ -388,6 +392,99 @@ describe('Post screen — the page is gone, the saved page plays', () => {
     await setup(<Post />);
 
     expect(screen.getByText('No video source available')).toBeTruthy();
+  });
+});
+
+describe('Post screen — the page is gone, all the app knows is shown', () => {
+  /** What a download kept of its page when it was made. */
+  const KEPT_PAGE = {
+    duration: '10:00',
+    views: '1000',
+    rating: '4.5',
+    tags: [{ id: '7', name: 'kept tag' }],
+    categories: ['3D'],
+    artists: [{ name: 'Kept Artist', slug: 'kept-artist' }],
+    description: 'Kept description.',
+  };
+
+  const seedDownloadRecord = (detail?: typeof KEPT_PAGE) => {
+    mockDownloadState.existingFiles.add('v1_480p');
+    useDownloadedStore.setState({
+      entries: [
+        {
+          videoId: 'v1_480p',
+          title: 'Test Video',
+          thumbnail: '',
+          uri: LOCAL_480P,
+          size: 1,
+          quality: '480p',
+          downloadedAt: 1,
+          slug: 'my-video',
+          uploader: 'Uploader',
+          uploaderMemberId: '55',
+          detail,
+        },
+      ],
+      downloadedBaseIds: new Set(['v1']),
+      loaded: true,
+    });
+  };
+
+  it('shows what the download kept of its page, and plays the file', async () => {
+    pageNotFound();
+    seedDownloadRecord(KEPT_PAGE);
+
+    await setup(<Post />);
+
+    expect(screen.getByText('Test Video')).toBeTruthy();
+    expect(screen.getByText('kept tag')).toBeTruthy();
+    expect(screen.getByText('3D')).toBeTruthy();
+    expect(screen.getByText('Artist: Kept Artist')).toBeTruthy();
+    expect(screen.getByText('By Uploader')).toBeTruthy();
+    expect(screen.getByText('Kept description.')).toBeTruthy();
+    expect(screen.getByText('1000 views')).toBeTruthy();
+    expect(lastPlayerSource()).toBe(LOCAL_480P);
+  });
+
+  it('shows the same when the site serves a shell page instead of a 404', async () => {
+    mockDetailState.data = shellPage();
+    seedDownloadRecord(KEPT_PAGE);
+
+    await setup(<Post />);
+
+    expect(screen.getByText('kept tag')).toBeTruthy();
+    expect(screen.getByText('Kept description.')).toBeTruthy();
+  });
+
+  it('shows the title and uploader a download made without its page still has', async () => {
+    pageNotFound();
+    seedDownloadRecord();
+
+    await setup(<Post />);
+
+    expect(screen.getByText('Test Video')).toBeTruthy();
+    expect(screen.getByText('By Uploader')).toBeTruthy();
+    expect(screen.queryByText('Tags')).toBeNull();
+    expect(lastPlayerSource()).toBe(LOCAL_480P);
+  });
+
+  it("prefers the saved page to the download's, and plays the file", async () => {
+    pageNotFound();
+    seedDownloadRecord(KEPT_PAGE);
+    mockSavedPage.detail = {
+      ...savedPage(),
+      tags: [{ id: '9', name: 'saved tag' }],
+      description: 'From the saved page.',
+    };
+
+    await setup(<Post />);
+
+    expect(screen.getByText('saved tag')).toBeTruthy();
+    expect(screen.queryByText('kept tag')).toBeNull();
+    expect(screen.getByText('From the saved page.')).toBeTruthy();
+    // The saved page has no categories; the download's page has.
+    expect(screen.getByText('3D')).toBeTruthy();
+    expect(lastPlayerSource()).toBe(LOCAL_480P);
   });
 });
 

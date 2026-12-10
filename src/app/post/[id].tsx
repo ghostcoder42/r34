@@ -7,6 +7,7 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
 } from 'react-native-reanimated';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useVideoDetail } from '@/api/video-queries';
 import { GesturePlayer } from '@/components/player/gesture-player';
@@ -19,7 +20,7 @@ import { endVideoOpen } from '@/lib/navigation/open-guard';
 import { artistChipLabel } from '@/lib/r34/artists';
 import { recalledVideoDetail } from '@/lib/r34/detail-cache';
 import { fetchErrorMessage } from '@/lib/r34/fetch-error';
-import { toOfflineDetail } from '@/lib/r34/offline-detail';
+import { toLocalDetail } from '@/lib/r34/offline-detail';
 import { buildVideoUrl } from '@/lib/r34/scraper';
 import type { VideoDetail } from '@/lib/r34/types';
 import { baseIdOf, useDownloadedStore } from '@/lib/stores/downloaded-store';
@@ -119,10 +120,27 @@ export default function Post(): React.ReactElement | null {
   const local = useLocalSearchParams<{ id: string; slug: string }>();
   const t = useTranslate();
   // Old download records didn't store slug; resolve it from history/favorites
-  // so the online detail fetch can succeed and refresh the page.
-  const historySlug = useHistoryStore((s) => s.history.find((h) => h.id === local.id)?.slug ?? '');
-  const favSlug = useFavoritesStore((s) => s.favorites.find((f) => f.id === local.id)?.slug ?? '');
-  const slug = local.slug || historySlug || favSlug || '';
+  // so the online detail fetch can succeed and refresh the page. The same
+  // entries help fill the page in when the site's can't be had. Only what the
+  // page shows is taken, so the entry keeps its identity: it is written again
+  // (with a new time) every time this screen opens.
+  const historyEntry = useHistoryStore(
+    useShallow((s) => {
+      const item = s.history.find((h) => h.id === local.id);
+      return item
+        ? { slug: item.slug, title: item.title, thumbnail: item.thumbnail, duration: item.duration }
+        : null;
+    })
+  );
+  const favoriteEntry = useFavoritesStore(
+    useShallow((s) => {
+      const item = s.favorites.find((f) => f.id === local.id);
+      return item
+        ? { slug: item.slug, title: item.title, thumbnail: item.thumbnail, duration: item.duration }
+        : null;
+    })
+  );
+  const slug = local.slug || historyEntry?.slug || favoriteEntry?.slug || '';
   const {
     data: networkData,
     isPending,
@@ -139,20 +157,28 @@ export default function Post(): React.ReactElement | null {
   // The page as the app last managed to load it, stream addresses included —
   // all that is left to play from once the site's own page is gone.
   const savedData = React.useMemo(() => recalledVideoDetail(local.id), [local.id]);
-  // Offline fallback: a downloaded copy lets the page render and play the
-  // local file even when the detail fetch fails or hasn't resolved yet.
   const downloaded = useDownloadedStore(
     (s) => s.entries.find((e) => baseIdOf(e.videoId) === local.id) ?? null
+  );
+  // Everything the app still knows about the video without its page: the
+  // saved page, the download record and the history / favourites entries,
+  // whichever has each field.
+  const localData = React.useMemo(
+    () =>
+      toLocalDetail(local.id, {
+        saved: savedData,
+        downloaded,
+        entries: [historyEntry, favoriteEntry],
+      }),
+    [local.id, savedData, downloaded, historyEntry, favoriteEntry]
   );
   // The saved page steps in only once the site's has nothing to give. While
   // the page is still loading it stays out: starting the video from the saved
   // page would only restart it when the fresh page arrives with new addresses.
+  // A download needs no such care — its file is what plays, whatever the page
+  // says — so it shows right away, offline or not.
   const pageGone = !isPending && Boolean(isError || networkData);
-  const data =
-    liveData ??
-    (pageGone ? savedData : undefined) ??
-    (downloaded ? toOfflineDetail(downloaded, local.id) : undefined) ??
-    networkData;
+  const data = liveData ?? (downloaded || pageGone ? localData : undefined) ?? networkData;
   const addHistory = useHistoryStore((s) => s.addHistory);
 
   // Playback: source selection, native player, autoplay lifecycle, fullscreen.
