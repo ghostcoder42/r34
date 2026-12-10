@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import {
   clearAllDownloads,
   deleteDownload,
-  getAllDownloads,
+  pruneDanglingDownloads,
   reconcileDownloads,
   saveDownloadDetail,
 } from '@/lib/download';
@@ -53,7 +53,9 @@ export const useDownloadedStore = create<DownloadedState>((set) => ({
         .map((task) => `${task.videoId}.mp4`)
     );
     await reconcileDownloads('videos', activeFiles);
-    const all = await getAllDownloads();
+    // Only the records whose file is there: a record without one would have
+    // the player open what is not there, as if the video were downloaded.
+    const all = await pruneDanglingDownloads();
     set({
       entries: all,
       downloadedBaseIds: new Set(all.map((d) => baseIdOf(d.videoId))),

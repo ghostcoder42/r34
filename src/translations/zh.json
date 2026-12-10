@@ -211,7 +211,8 @@
     "site_unreachable": "无法访问网站，请检查网络",
     "stream_failed": "视频无法播放",
     "load_failed_title": "出现问题",
-    "load_error": "无法加载此视频，请稍后重试。"
+    "load_error": "无法加载此视频，请稍后重试。",
+    "download_unplayable": "下载的文件无法播放，已改为在线播放"
   },
   "net": {
     "offline": "网络连接不可用，请检查网络",

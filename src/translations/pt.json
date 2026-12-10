@@ -211,7 +211,8 @@
     "site_unreachable": "Não foi possível acessar o site; verifique sua conexão",
     "stream_failed": "Não foi possível reproduzir este vídeo",
     "load_failed_title": "Algo deu errado",
-    "load_error": "Não foi possível carregar este vídeo. Tente novamente mais tarde."
+    "load_error": "Não foi possível carregar este vídeo. Tente novamente mais tarde.",
+    "download_unplayable": "Não foi possível reproduzir a cópia baixada; reproduzindo a partir do site"
   },
   "net": {
     "offline": "Você parece estar offline; verifique sua conexão",

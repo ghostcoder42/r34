@@ -11,8 +11,8 @@ import { baseIdOf, useDownloadedStore } from '@/lib/stores/downloaded-store';
 
 /**
  * Owns everything playback-related on the post screen: quality/format
- * selection (a download always wins the player source), the native player
- * and its autoplay lifecycle, and in-app fullscreen.
+ * selection (a download wins the player source for as long as it plays), the
+ * native player and its autoplay lifecycle, and in-app fullscreen.
  */
 export function usePostPlayer(data: VideoDetail | undefined) {
   const [selectedQuality, setSelectedQuality] = React.useState<string>('');
@@ -35,6 +35,16 @@ export function usePostPlayer(data: VideoDetail | undefined) {
     [downloaded]
   );
 
+  // Set once the native player failed on the downloaded copy. A record can
+  // outlive its file, and a file can be one nothing can read; the video then
+  // plays from the site like one that was never downloaded, until it is
+  // downloaded again — which makes a new record, one the failure doesn't
+  // belong to. So what is kept is which download failed: its file, and when
+  // it was downloaded.
+  const [failedDownload, setFailedDownload] = React.useState<string | null>(null);
+  const downloadKey = downloaded ? `${downloaded.uri}|${downloaded.downloadedAt}` : null;
+  const downloadUnplayable = failedDownload !== null && failedDownload === downloadKey;
+
   // `formats` (not `data`): the offline fallback rebuilds `data` every
   // render — depending on the object identity would loop
   // setState → render → effect forever; the array identity is stable for
@@ -42,17 +52,24 @@ export function usePostPlayer(data: VideoDetail | undefined) {
   const formats = data?.formats;
   React.useEffect(() => {
     if (manualPickRef.current) return;
-    if (downloadedFormat) {
+    if (downloadedFormat && !downloadUnplayable) {
       setSelectedQuality(downloadedFormat.quality);
       setSelectedFormat(downloadedFormat);
       return;
     }
-    if (formats?.length) {
-      const defaultFormat = formats.find((f) => f.quality === '720p') || formats[0];
+    // The page's streams, without the download's own address. In place of a
+    // download that would not play, its quality is the first choice.
+    const streams = formats?.filter((format) => format.url !== downloadedFormat?.url);
+    const defaultFormat =
+      streams?.find((format) => format.quality === downloadedFormat?.quality) ??
+      streams?.find((f) => f.quality === '720p') ??
+      streams?.[0] ??
+      downloadedFormat;
+    if (defaultFormat) {
       setSelectedQuality(defaultFormat.quality);
       setSelectedFormat(defaultFormat);
     }
-  }, [downloadedFormat, formats]);
+  }, [downloadedFormat, formats, downloadUnplayable]);
 
   const download = useVideoDownload({
     videoUrl: selectedFormat?.url || '',
@@ -65,8 +82,9 @@ export function usePostPlayer(data: VideoDetail | undefined) {
     videoDetail: data,
   });
 
-  const videoSource =
-    download.isDownloaded && download.fileUri ? download.fileUri : selectedFormat?.url || '';
+  // The file the record names, not an address built from the settings: nothing
+  // is handed to the player before a format is chosen.
+  const videoSource = selectedFormat?.url || '';
 
   const { autoplayEnabled } = useVideoAutoplay();
 
@@ -77,7 +95,9 @@ export function usePostPlayer(data: VideoDetail | undefined) {
   // autoplay would layer audio under the focused screen.
   const isFocusedRef = React.useRef(true);
 
-  const player = useVideoPlayer(videoSource, (player) => {
+  // No source at all rather than an empty address: the native player takes
+  // "" for a file's name and fails on it.
+  const player = useVideoPlayer(videoSource || null, (player) => {
     player.loop = true;
     // Android's native player defaults preservesPitch to false (iOS/web:
     // true), so the long-press 2× boost pitched the audio up with the rate.
@@ -104,6 +124,17 @@ export function usePostPlayer(data: VideoDetail | undefined) {
   const { status } = useEvent(player, 'statusChange', {
     status: player.status,
   });
+
+  // The downloaded copy is what the player has been handed now.
+  const playsDownload = downloadedFormat != null && selectedFormat?.url === downloadedFormat.url;
+  // Only a failure that arrives now counts: an error left over from the
+  // source before says nothing about this one.
+  const lastStatusRef = React.useRef(status);
+  React.useEffect(() => {
+    const wasError = lastStatusRef.current === 'error';
+    lastStatusRef.current = status;
+    if (status === 'error' && !wasError && playsDownload) setFailedDownload(downloadKey);
+  }, [status, playsDownload, downloadKey]);
 
   // Manual pause (while this screen is focused) must win over autoplay
   // retries. A pause that arrives with focus already lost is the blur
@@ -182,6 +213,9 @@ export function usePostPlayer(data: VideoDetail | undefined) {
     // 'error' once the stream itself failed to load — the page can then say so.
     status,
     videoSource,
+    // The downloaded copy would not play, and the page's stream took its
+    // place. With no stream to play it stays the source, and the page says so.
+    streamsInsteadOfDownload: downloadUnplayable && !playsDownload,
     fullscreen,
     setFullscreen,
     selectedQuality,

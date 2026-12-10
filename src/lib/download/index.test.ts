@@ -1,8 +1,11 @@
+import { getInfoAsync } from 'expo-file-system/legacy';
+
 import {
   clearAllDownloads,
   deleteDownload,
   getAllDownloads,
   getDownloadByVideoId,
+  pruneDanglingDownloads,
   saveDownloadDetail,
   saveDownloadMetadata,
 } from './index';
@@ -75,6 +78,90 @@ describe('download', () => {
 
       expect(downloads.length).toBe(2);
       expect(downloads[0].videoId).toBe('456');
+    });
+  });
+
+  describe('pruneDanglingDownloads', () => {
+    /** What looking at each file answers; a file not listed is gone. */
+    const onDisk = new Map<string, object>();
+    const GONE = { exists: false, uri: 'file:///gone', isDirectory: false };
+    const whole = (uri: string) => ({ exists: true, uri, size: 1024, isDirectory: false });
+
+    beforeEach(() => {
+      onDisk.clear();
+      (getInfoAsync as jest.Mock).mockImplementation(async (uri: string) => {
+        const answer = onDisk.get(uri);
+        if (answer instanceof Error) throw answer;
+        return answer ?? GONE;
+      });
+    });
+
+    afterEach(() => {
+      (getInfoAsync as jest.Mock).mockResolvedValue({ exists: false });
+    });
+
+    it('keeps every record while every file is there', async () => {
+      const uri = 'file:///downloads/a_720p.mp4';
+      onDisk.set(uri, whole(uri));
+      await saveDownloadMetadata({ ...mockMetadata, videoId: 'a_720p', uri });
+
+      const kept = await pruneDanglingDownloads();
+
+      expect(kept.map((entry) => entry.videoId)).toEqual(['a_720p']);
+      expect(await getAllDownloads()).toHaveLength(1);
+    });
+
+    it('drops a record whose file is gone, and keeps the others', async () => {
+      const there = 'file:///downloads/there_720p.mp4';
+      onDisk.set(there, whole(there));
+      await saveDownloadMetadata({
+        ...mockMetadata,
+        videoId: 'gone_720p',
+        uri: 'file:///downloads/gone_720p.mp4',
+      });
+      await saveDownloadMetadata({ ...mockMetadata, videoId: 'there_720p', uri: there });
+
+      const kept = await pruneDanglingDownloads();
+
+      expect(kept.map((entry) => entry.videoId)).toEqual(['there_720p']);
+      expect(await getDownloadByVideoId('gone_720p')).toBeNull();
+      expect(await getDownloadByVideoId('there_720p')).not.toBeNull();
+    });
+
+    it('drops a record whose file is empty', async () => {
+      const uri = 'file:///downloads/empty_720p.mp4';
+      // What a download answered with an error page can leave behind.
+      onDisk.set(uri, { exists: true, uri, size: 0, isDirectory: false });
+      await saveDownloadMetadata({ ...mockMetadata, videoId: 'empty_720p', uri });
+
+      expect(await pruneDanglingDownloads()).toEqual([]);
+      expect(await getAllDownloads()).toEqual([]);
+    });
+
+    it('keeps a record whose file cannot be looked at', async () => {
+      const uri = 'file:///downloads/busy_720p.mp4';
+      onDisk.set(uri, new Error('EACCES'));
+      await saveDownloadMetadata({ ...mockMetadata, videoId: 'busy_720p', uri });
+
+      expect((await pruneDanglingDownloads()).map((entry) => entry.videoId)).toEqual(['busy_720p']);
+      expect(await getDownloadByVideoId('busy_720p')).not.toBeNull();
+    });
+
+    it('keeps a record added while the files were being checked', async () => {
+      await saveDownloadMetadata({
+        ...mockMetadata,
+        videoId: 'gone_720p',
+        uri: 'file:///downloads/gone_720p.mp4',
+      });
+      // A download finishing in the middle of the check.
+      (getInfoAsync as jest.Mock).mockImplementationOnce(async () => {
+        await saveDownloadMetadata({ ...mockMetadata, videoId: 'new_720p' });
+        return GONE;
+      });
+
+      await pruneDanglingDownloads();
+
+      expect((await getAllDownloads()).map((entry) => entry.videoId)).toEqual(['new_720p']);
     });
   });
 

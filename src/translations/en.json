@@ -211,7 +211,8 @@
     "site_unreachable": "Couldn't reach the site — check your connection",
     "stream_failed": "Couldn't play this video",
     "load_failed_title": "Something went wrong",
-    "load_error": "We couldn't load this video. Please try again later."
+    "load_error": "We couldn't load this video. Please try again later.",
+    "download_unplayable": "The downloaded copy couldn't be played — playing it from the site instead"
   },
   "net": {
     "offline": "You appear to be offline — check your connection",

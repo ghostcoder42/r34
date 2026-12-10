@@ -49,6 +49,39 @@ export async function getAllDownloads(): Promise<DownloadMetadata[]> {
 }
 
 /**
+ * The records whose file is still there, and drops the others from storage.
+ *
+ * A record can outlive its file: it was removed by hand, or a copy to another
+ * device left the videos behind. Such a record has the post screen start the
+ * player on a file that cannot be opened, as if the video were downloaded. An
+ * empty file counts as gone — nothing can play it. A file that cannot be
+ * looked at is left alone: dropping a good download costs more than keeping a
+ * bad one.
+ */
+export async function pruneDanglingDownloads(): Promise<DownloadMetadata[]> {
+  const kept: DownloadMetadata[] = [];
+  const dropped: string[] = [];
+  for (const entry of Object.values(getDownloadStore())) {
+    let usable = true;
+    try {
+      const info = await FileSystem.getInfoAsync(entry.uri);
+      usable = info.exists && (!('size' in info) || info.size > 0);
+    } catch {
+      // Not to be looked at right now — keep it.
+    }
+    if (usable) kept.push(entry);
+    else dropped.push(entry.videoId);
+  }
+  if (dropped.length > 0) {
+    // Read again: a download may have been added while the files were checked.
+    const store = getDownloadStore();
+    for (const videoId of dropped) delete store[videoId];
+    await saveDownloadStore(store);
+  }
+  return kept.sort((a, b) => b.downloadedAt - a.downloadedAt);
+}
+
+/**
  * Deletes video files on disk that have no matching metadata entry ("orphans",
  * e.g. from past downloads whose metadata was reset). Partial files belonging
  * to an unfinished task are NOT orphans — they are the resume point, so their

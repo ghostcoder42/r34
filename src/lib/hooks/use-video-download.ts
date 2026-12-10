@@ -1,4 +1,3 @@
-import * as FileSystem from 'expo-file-system/legacy';
 import * as React from 'react';
 import { useCallback } from 'react';
 
@@ -45,7 +44,6 @@ export const useVideoDownload = ({
   );
 
   const baseId = baseIdOf(videoId);
-  const fileUri = `${FileSystem.documentDirectory}${downloadPath}/${videoId}.mp4`;
   const isDownloaded = useDownloadedStore((s) => s.downloadedBaseIds.has(baseId));
   const active = useActiveDownload(baseId);
 
@@ -127,7 +125,6 @@ export const useVideoDownload = ({
     downloadProgress,
     isDownloaded,
     handleDownload,
-    fileUri,
     error,
   };
 };

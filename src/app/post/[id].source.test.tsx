@@ -1,7 +1,8 @@
 // Player-source selection tests for the post screen. The download hook is
-// mocked with the same contract as the real one: `isDownloaded`/`fileUri`
-// reflect whether `${videoId}.mp4` exists on disk for the composite id the
-// component asks about.
+// mocked with the same contract as the real one: `isDownloaded` says whether
+// a download exists for the video the component asks about. The player is a
+// stand-in that records the source it is handed and reports whatever status
+// the test sets.
 const mockDownloadState = {
   existingFiles: new Set<string>(),
 };
@@ -120,7 +121,6 @@ jest.mock('@/lib/hooks', () => ({
     downloadProgress: 0,
     isDownloaded: mockDownloadState.existingFiles.has(props.videoId),
     handleDownload: jest.fn(),
-    fileUri: `file:///documents/videos/${props.videoId}.mp4`,
     error: null,
   }),
 }));
@@ -153,6 +153,7 @@ import { useFavoritesStore } from '@/lib/stores/favorites-store';
 import { useHistoryStore } from '@/lib/stores/history-store';
 import { act, cleanup, screen, setup, waitFor } from '@/lib/test-utils';
 import { useVideoPlayer } from 'expo-video';
+import type { ReactElement } from 'react';
 import { showMessage } from 'react-native-flash-message';
 
 import Post from './[id]';
@@ -205,18 +206,38 @@ const pageNotFound = () => {
   mockDetailState.error = notFound;
 };
 
-const seedDownload = (quality: string) => {
+/** A record for this video; by default one without its page, its file where its quality says. */
+const seedDownload = (
+  quality: string,
+  downloadedAt = 1,
+  uri = `file:///documents/videos/v1_${quality}.mp4`,
+  withPage = false
+) => {
   useDownloadedStore.setState({
     entries: [
       {
         videoId: `v1_${quality}`,
         title: 'Test Video',
         thumbnail: '',
-        uri: LOCAL_480P,
+        uri,
         size: 1,
         quality,
-        downloadedAt: 1,
+        downloadedAt,
         slug: 'my-video',
+        // With its page kept, the screen leaves the record alone (it would
+        // otherwise replace it with what `saveDownloadDetail` answers).
+        ...(withPage
+          ? {
+              detail: {
+                duration: '1:00',
+                views: '',
+                rating: '',
+                tags: [],
+                categories: [],
+                artists: [],
+              },
+            }
+          : {}),
       },
     ],
     downloadedBaseIds: new Set(['v1']),
@@ -279,9 +300,11 @@ describe('Post screen — player source selection', () => {
     await waitFor(() => expect(lastPlayerSource()).toBe(LOCAL_480P));
   });
 
-  it('still plays the local file when the network detail resolves without formats (removed video)', async () => {
+  it('still plays the file the record names when the network detail resolves without formats (removed video)', async () => {
+    // The record's own address is what plays — not one built from the
+    // quality and the download folder.
     mockDownloadState.existingFiles.add('v1_360p');
-    seedDownload('360p');
+    seedDownload('360p', 1, LOCAL_480P);
     mockDetailState.data = {
       id: 'v1',
       slug: 'my-video',
@@ -294,7 +317,7 @@ describe('Post screen — player source selection', () => {
 
     await setup(<Post />);
 
-    await waitFor(() => expect(lastPlayerSource()).toBe('file:///documents/videos/v1_360p.mp4'));
+    await waitFor(() => expect(lastPlayerSource()).toBe(LOCAL_480P));
   });
 
   it('keeps the local file across network refreshes — the download owns the default', async () => {
@@ -327,6 +350,118 @@ describe('Post screen — player source selection', () => {
     await user.press(screen.getByText('720p'));
 
     await waitFor(() => expect(lastPlayerSource()).toBe('https://example.com/v1_720p.mp4'));
+  });
+});
+
+describe('Post screen — the downloaded copy will not play', () => {
+  const EN_UNPLAYABLE = resources.en.translation.post.download_unplayable;
+
+  /** The stand-in player reports, in turn, what it makes of what it was handed. */
+  const report = async (
+    rerender: (ui: ReactElement) => Promise<void>,
+    ...statuses: (string | undefined)[]
+  ) => {
+    for (const status of statuses) {
+      mockPlayer.status = status;
+      await rerender(<Post />);
+    }
+  };
+
+  it('is handed to the player with no address until a format is chosen', async () => {
+    // The quality is picked in an effect, one render after the download
+    // record is there. The player used to be started meanwhile on an address
+    // built from an empty quality ("<id>_.mp4"), which it failed on.
+    mockDownloadState.existingFiles.add('v1_480p');
+    seedDownload('480p');
+
+    await setup(<Post />);
+
+    const sources = (useVideoPlayer as jest.Mock).mock.calls.map(([source]) => source);
+    expect(sources[0]).toBeNull();
+    expect(sources).not.toContain('file:///documents/videos/v1_.mp4');
+  });
+
+  it('plays it from the site instead, in the downloaded quality, and says so', async () => {
+    mockDownloadState.existingFiles.add('v1_480p');
+    seedDownload('480p');
+
+    const { rerender } = await setup(<Post />);
+    await waitFor(() => expect(lastPlayerSource()).toBe(LOCAL_480P));
+
+    // The file is gone or unreadable: the player fails on it.
+    await report(rerender, 'loading', 'error');
+
+    await waitFor(() => expect(lastPlayerSource()).toBe('https://example.com/v1_480p.mp4'));
+    expect(showMessage).toHaveBeenCalledWith(expect.objectContaining({ message: EN_UNPLAYABLE }));
+    // Offered as what it now is: a video without a working download.
+    expect(screen.queryByText('DOWNLOADED')).toBeNull();
+    expect(screen.getByText('DOWNLOAD')).toBeTruthy();
+  });
+
+  it('falls back to the usual quality when the page has no stream in the downloaded one', async () => {
+    mockDownloadState.existingFiles.add('v1_1080p');
+    seedDownload('1080p');
+
+    const { rerender } = await setup(<Post />);
+    await waitFor(() => expect(lastPlayerSource()).toBe('file:///documents/videos/v1_1080p.mp4'));
+
+    await report(rerender, 'loading', 'error');
+
+    // The page lists 360p, 480p and 720p; 720p is its default.
+    await waitFor(() => expect(lastPlayerSource()).toBe('https://example.com/v1_720p.mp4'));
+  });
+
+  it('does not count an error left over from the stream it played before', async () => {
+    const { rerender } = await setup(<Post />);
+    await waitFor(() => expect(lastPlayerSource()).toBe('https://example.com/v1_720p.mp4'));
+    // The stream fails.
+    await report(rerender, 'error');
+
+    // A download shows up after all — the store still hydrating, or one
+    // finishing. Its file has not been tried yet.
+    mockDownloadState.existingFiles.add('v1_480p');
+    await act(async () => {
+      seedDownload('480p');
+    });
+    await waitFor(() => expect(lastPlayerSource()).toBe(LOCAL_480P));
+    expect(showMessage).not.toHaveBeenCalled();
+
+    // Now the file is tried, and fails.
+    await report(rerender, 'loading', 'error');
+    await waitFor(() => expect(lastPlayerSource()).toBe('https://example.com/v1_480p.mp4'));
+  });
+
+  it('plays the file again once the video is downloaded anew', async () => {
+    mockDownloadState.existingFiles.add('v1_480p');
+    seedDownload('480p');
+
+    const { rerender } = await setup(<Post />);
+    await waitFor(() => expect(lastPlayerSource()).toBe(LOCAL_480P));
+    await report(rerender, 'loading', 'error');
+    await waitFor(() => expect(lastPlayerSource()).toBe('https://example.com/v1_480p.mp4'));
+
+    // A new record for the same file: the failure was the old one's.
+    await act(async () => {
+      seedDownload('480p', 2, undefined, true);
+    });
+
+    await waitFor(() => expect(lastPlayerSource()).toBe(LOCAL_480P));
+    expect(screen.getByText('DOWNLOADED')).toBeTruthy();
+  });
+
+  it('keeps the file as the only source once the page is gone, without pretending otherwise', async () => {
+    pageNotFound();
+    seedDownload('480p');
+
+    const { rerender } = await setup(<Post />);
+    await waitFor(() => expect(lastPlayerSource()).toBe(LOCAL_480P));
+    await report(rerender, 'loading', 'error');
+
+    // Nothing else there is to play; the page says the video could not be played.
+    expect(lastPlayerSource()).toBe(LOCAL_480P);
+    expect(showMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ message: EN_UNPLAYABLE })
+    );
   });
 });
 
@@ -368,7 +503,7 @@ describe('Post screen — the page is gone, the saved page plays', () => {
     mockDetailState.data = null;
 
     const { rerender } = await setup(<Post />);
-    expect(lastPlayerSource()).toBe('');
+    expect(lastPlayerSource()).toBeNull();
 
     pageNotFound();
     mockDetailState.isPending = false;
@@ -405,7 +540,7 @@ describe('Post screen — the page is gone, the saved page plays', () => {
 
     expect(screen.getByText(resources.en.translation.post.load_failed_title)).toBeTruthy();
     expect(screen.getByText('Retry')).toBeTruthy();
-    expect(lastPlayerSource()).toBe('');
+    expect(lastPlayerSource()).toBeNull();
   });
 
   it('has nothing to play for a video whose page was never loaded (shell page)', async () => {
