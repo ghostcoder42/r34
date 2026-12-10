@@ -17,6 +17,7 @@ import { usePostPlayer } from '@/lib/hooks/use-post-player';
 import { useTranslate } from '@/lib/i18n';
 import { endVideoOpen } from '@/lib/navigation/open-guard';
 import { artistChipLabel } from '@/lib/r34/artists';
+import { recalledVideoDetail } from '@/lib/r34/detail-cache';
 import { fetchErrorMessage } from '@/lib/r34/fetch-error';
 import { toOfflineDetail } from '@/lib/r34/offline-detail';
 import { buildVideoUrl } from '@/lib/r34/scraper';
@@ -131,12 +132,27 @@ export default function Post(): React.ReactElement | null {
   } = useVideoDetail({
     variables: { id: local.id, slug },
   });
+  // Only a page that carries the video itself can feed the player: a removed
+  // video answers with an HTTP 404, or with a bare "shell" page (a title, no
+  // video), and neither holds what the app already knows about it.
+  const liveData = networkData?.formats.length ? networkData : undefined;
+  // The page as the app last managed to load it, stream addresses included —
+  // all that is left to play from once the site's own page is gone.
+  const savedData = React.useMemo(() => recalledVideoDetail(local.id), [local.id]);
   // Offline fallback: a downloaded copy lets the page render and play the
   // local file even when the detail fetch fails or hasn't resolved yet.
   const downloaded = useDownloadedStore(
     (s) => s.entries.find((e) => baseIdOf(e.videoId) === local.id) ?? null
   );
-  const data = networkData ?? (downloaded ? toOfflineDetail(downloaded, local.id) : undefined);
+  // The saved page steps in only once the site's has nothing to give. While
+  // the page is still loading it stays out: starting the video from the saved
+  // page would only restart it when the fresh page arrives with new addresses.
+  const pageGone = !isPending && Boolean(isError || networkData);
+  const data =
+    liveData ??
+    (pageGone ? savedData : undefined) ??
+    (downloaded ? toOfflineDetail(downloaded, local.id) : undefined) ??
+    networkData;
   const addHistory = useHistoryStore((s) => s.addHistory);
 
   // Playback: source selection, native player, autoplay lifecycle, fullscreen.
@@ -170,7 +186,8 @@ export default function Post(): React.ReactElement | null {
   // "shell" page (title only, no formats) that parses successfully. Anything
   // else — offline, timeout, 5xx — means we simply couldn't reach the site;
   // the video itself may be fine. Playback is unaffected either way: a
-  // download (if any) still plays from disk.
+  // download (if any) still plays from disk, and so does the video's saved
+  // page when the app has one.
   const failureKind = React.useMemo<'removed' | 'unreachable' | null>(() => {
     if (networkData && networkData.formats.length === 0) return 'removed';
     if (isError) {
@@ -183,13 +200,21 @@ export default function Post(): React.ReactElement | null {
   React.useEffect(() => {
     if (!failureKind) return;
     showMessage({
-      message: t(failureKind === 'removed' ? 'post.video_removed' : 'post.site_unreachable'),
+      // Worth saying when the video plays on from its saved page: the video
+      // is fine, only the site's page is gone.
+      message: t(
+        failureKind === 'removed'
+          ? savedData
+            ? 'post.video_removed_saved'
+            : 'post.video_removed'
+          : 'post.site_unreachable'
+      ),
       type: 'warning',
       // Centered: top toasts sit under the status bar / cutout on some devices.
       position: 'center',
       duration: 2500,
     });
-  }, [failureKind, t]);
+  }, [failureKind, savedData, t]);
 
   // Record this video in watch history once its metadata is available.
   React.useEffect(() => {
