@@ -7,6 +7,7 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
 } from 'react-native-reanimated';
+import { useShallow } from 'zustand/react/shallow';
 
 import { useVideoDetail } from '@/api/video-queries';
 import { GesturePlayer } from '@/components/player/gesture-player';
@@ -17,8 +18,9 @@ import { usePostPlayer } from '@/lib/hooks/use-post-player';
 import { useTranslate } from '@/lib/i18n';
 import { endVideoOpen } from '@/lib/navigation/open-guard';
 import { artistChipLabel } from '@/lib/r34/artists';
+import { recalledVideoDetail } from '@/lib/r34/detail-cache';
 import { fetchErrorMessage } from '@/lib/r34/fetch-error';
-import { toOfflineDetail } from '@/lib/r34/offline-detail';
+import { pageDetailOf, toLocalDetail } from '@/lib/r34/offline-detail';
 import { buildVideoUrl } from '@/lib/r34/scraper';
 import type { VideoDetail } from '@/lib/r34/types';
 import { baseIdOf, useDownloadedStore } from '@/lib/stores/downloaded-store';
@@ -118,10 +120,27 @@ export default function Post(): React.ReactElement | null {
   const local = useLocalSearchParams<{ id: string; slug: string }>();
   const t = useTranslate();
   // Old download records didn't store slug; resolve it from history/favorites
-  // so the online detail fetch can succeed and refresh the page.
-  const historySlug = useHistoryStore((s) => s.history.find((h) => h.id === local.id)?.slug ?? '');
-  const favSlug = useFavoritesStore((s) => s.favorites.find((f) => f.id === local.id)?.slug ?? '');
-  const slug = local.slug || historySlug || favSlug || '';
+  // so the online detail fetch can succeed and refresh the page. The same
+  // entries help fill the page in when the site's can't be had. Only what the
+  // page shows is taken, so the entry keeps its identity: it is written again
+  // (with a new time) every time this screen opens.
+  const historyEntry = useHistoryStore(
+    useShallow((s) => {
+      const item = s.history.find((h) => h.id === local.id);
+      return item
+        ? { slug: item.slug, title: item.title, thumbnail: item.thumbnail, duration: item.duration }
+        : null;
+    })
+  );
+  const favoriteEntry = useFavoritesStore(
+    useShallow((s) => {
+      const item = s.favorites.find((f) => f.id === local.id);
+      return item
+        ? { slug: item.slug, title: item.title, thumbnail: item.thumbnail, duration: item.duration }
+        : null;
+    })
+  );
+  const slug = local.slug || historyEntry?.slug || favoriteEntry?.slug || '';
   const {
     data: networkData,
     isPending,
@@ -131,12 +150,46 @@ export default function Post(): React.ReactElement | null {
   } = useVideoDetail({
     variables: { id: local.id, slug },
   });
-  // Offline fallback: a downloaded copy lets the page render and play the
-  // local file even when the detail fetch fails or hasn't resolved yet.
+  // Only a page that carries the video itself can feed the player: a removed
+  // video answers with an HTTP 404, or with a bare "shell" page (a title, no
+  // video), and neither holds what the app already knows about it.
+  const liveData = networkData?.formats.length ? networkData : undefined;
+  // The page as the app last managed to load it, stream addresses included —
+  // all that is left to play from once the site's own page is gone.
+  const savedData = React.useMemo(() => recalledVideoDetail(local.id), [local.id]);
   const downloaded = useDownloadedStore(
     (s) => s.entries.find((e) => baseIdOf(e.videoId) === local.id) ?? null
   );
-  const data = networkData ?? (downloaded ? toOfflineDetail(downloaded, local.id) : undefined);
+  // Everything the app still knows about the video without its page: the
+  // saved page, the download record and the history / favourites entries,
+  // whichever has each field.
+  const localData = React.useMemo(
+    () =>
+      toLocalDetail(local.id, {
+        saved: savedData,
+        downloaded,
+        entries: [historyEntry, favoriteEntry],
+      }),
+    [local.id, savedData, downloaded, historyEntry, favoriteEntry]
+  );
+  // The saved page steps in only once the site's has nothing to give. While
+  // the page is still loading it stays out: starting the video from the saved
+  // page would only restart it when the fresh page arrives with new addresses.
+  // A download needs no such care — its file is what plays, whatever the page
+  // says — so it shows right away, offline or not.
+  const pageGone = !isPending && Boolean(isError || networkData);
+  const data = liveData ?? (downloaded || pageGone ? localData : undefined) ?? networkData;
+  // A download made before pages were kept with them: add what the page says,
+  // while it is still there to be had.
+  const keepDownloadDetail = useDownloadedStore((s) => s.keepDetail);
+  const downloadLacksDetail = useDownloadedStore((s) =>
+    s.entries.some((e) => baseIdOf(e.videoId) === local.id && !e.detail)
+  );
+  React.useEffect(() => {
+    if (liveData && downloadLacksDetail) {
+      void keepDownloadDetail(local.id, pageDetailOf(liveData));
+    }
+  }, [liveData, downloadLacksDetail, keepDownloadDetail, local.id]);
   const addHistory = useHistoryStore((s) => s.addHistory);
 
   // Playback: source selection, native player, autoplay lifecycle, fullscreen.
@@ -170,7 +223,8 @@ export default function Post(): React.ReactElement | null {
   // "shell" page (title only, no formats) that parses successfully. Anything
   // else — offline, timeout, 5xx — means we simply couldn't reach the site;
   // the video itself may be fine. Playback is unaffected either way: a
-  // download (if any) still plays from disk.
+  // download (if any) still plays from disk, and so does the video's saved
+  // page when the app has one.
   const failureKind = React.useMemo<'removed' | 'unreachable' | null>(() => {
     if (networkData && networkData.formats.length === 0) return 'removed';
     if (isError) {
@@ -183,13 +237,21 @@ export default function Post(): React.ReactElement | null {
   React.useEffect(() => {
     if (!failureKind) return;
     showMessage({
-      message: t(failureKind === 'removed' ? 'post.video_removed' : 'post.site_unreachable'),
+      // Worth saying when the video plays on from its saved page: the video
+      // is fine, only the site's page is gone.
+      message: t(
+        failureKind === 'removed'
+          ? savedData
+            ? 'post.video_removed_saved'
+            : 'post.video_removed'
+          : 'post.site_unreachable'
+      ),
       type: 'warning',
       // Centered: top toasts sit under the status bar / cutout on some devices.
       position: 'center',
       duration: 2500,
     });
-  }, [failureKind, t]);
+  }, [failureKind, savedData, t]);
 
   // Record this video in watch history once its metadata is available.
   React.useEffect(() => {
@@ -423,6 +485,18 @@ export default function Post(): React.ReactElement | null {
             title={data.title}
             style={PLAYER_FILL}
           />
+          {/* The stream may be gone with the page (a video played from its
+              saved page), or the device is offline: say so instead of leaving
+              a black band. See-through, so the player's own controls stay
+              usable underneath. */}
+          {player.status === 'error' && (
+            <View
+              pointerEvents="none"
+              className="absolute inset-0 items-center justify-center bg-black/70"
+            >
+              <Text className="text-white">{t('post.stream_failed')}</Text>
+            </View>
+          )}
         </Animated.View>
       ) : (
         <View

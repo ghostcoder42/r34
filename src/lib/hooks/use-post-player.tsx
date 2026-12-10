@@ -62,6 +62,7 @@ export function usePostPlayer(data: VideoDetail | undefined) {
     videoSlug: data?.slug ?? '',
     videoUploader: data?.uploader ?? '',
     videoUploaderMemberId: data?.uploaderMemberId ?? '',
+    videoDetail: data,
   });
 
   const videoSource =
@@ -178,6 +179,8 @@ export function usePostPlayer(data: VideoDetail | undefined) {
 
   return {
     player,
+    // 'error' once the stream itself failed to load — the page can then say so.
+    status,
     videoSource,
     fullscreen,
     setFullscreen,

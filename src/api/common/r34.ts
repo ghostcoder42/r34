@@ -1,3 +1,4 @@
+import { rememberVideoDetail } from '@/lib/r34/detail-cache';
 import {
   buildListUrl,
   fetchPage,
@@ -55,6 +56,10 @@ export const r34Client = {
     const match = url.match(/\/video\/(\d+)\/([^/?#]+)/);
     const id = match?.[1] ?? '';
     const slug = match?.[2] ?? '';
-    return parseVideoDetail(html, id, slug);
+    const detail = parseVideoDetail(html, id, slug);
+    // For when this page is gone later: it is the only place the stream
+    // addresses are published (see detail-cache).
+    rememberVideoDetail(detail);
+    return detail;
   },
 };

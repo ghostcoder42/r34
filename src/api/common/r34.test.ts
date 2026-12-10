@@ -6,15 +6,24 @@ import { r34Client } from './r34';
 const fixturesDir = join(__dirname, '..', '..', '..', '__mocks__', 'fixtures');
 const loadFixture = (name: string) => readFileSync(join(fixturesDir, name), 'utf-8');
 
+jest.mock('@/lib/r34/detail-cache', () => ({
+  rememberVideoDetail: jest.fn(),
+  recalledVideoDetail: jest.fn(),
+}));
+
 jest.mock('@/lib/r34/scraper', () => {
   const actual = jest.requireActual('@/lib/r34/scraper');
   return { ...actual, fetchPage: jest.fn() };
 });
 
 const { fetchPage } = jest.requireMock('@/lib/r34/scraper') as { fetchPage: jest.Mock };
+const { rememberVideoDetail } = jest.requireMock('@/lib/r34/detail-cache') as {
+  rememberVideoDetail: jest.Mock;
+};
 
 beforeEach(() => {
   fetchPage.mockClear();
+  rememberVideoDetail.mockClear();
 });
 
 describe('r34Client', () => {
@@ -92,6 +101,16 @@ describe('r34Client', () => {
         { name: 'OpenNSFW (VA)', slug: 'opennsfw' },
       ]);
       expect(result.formats.length).toBeGreaterThan(0);
+    });
+
+    it("remembers the page it loaded, for when the site's own is gone", async () => {
+      fetchPage.mockResolvedValueOnce(loadFixture('video-detail.html'));
+      const result = await r34Client.getVideoDetail(
+        'https://rule34video.com/video/4406161/starfire-quick-hot-encounter/'
+      );
+
+      expect(rememberVideoDetail).toHaveBeenCalledTimes(1);
+      expect(rememberVideoDetail).toHaveBeenCalledWith(result);
     });
   });
 });

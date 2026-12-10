@@ -128,7 +128,9 @@
   },
   "post": {
     "video_removed": "目前影片已被網站刪除",
+    "video_removed_saved": "影片頁面已被網站刪除，正在依上次儲存的資訊播放",
     "site_unreachable": "無法存取網站，請檢查網路",
+    "stream_failed": "影片無法播放",
     "load_failed_title": "發生問題",
     "load_error": "無法載入此影片，請稍後再試。"
   },

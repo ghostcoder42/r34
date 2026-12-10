@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 
+import type { DownloadDetail } from '@/lib/download';
 import { getItem, setItem } from '@/lib/storage';
 
 export type ActiveDownloadStatus = 'preparing' | 'downloading' | 'paused' | 'error' | 'cancelled';
@@ -11,6 +12,8 @@ export type ActiveDownload = {
   slug?: string;
   uploader?: string;
   uploaderMemberId?: string;
+  /** What the video's page said, kept with the finished download (see DownloadDetail). */
+  detail?: DownloadDetail;
   /**
    * Source fields captured when the transfer starts, so a failed task can be
    * retried later — including after an app restart. `videoId` is the composite
@@ -35,6 +38,7 @@ type StartInput = {
   slug?: string;
   uploader?: string;
   uploaderMemberId?: string;
+  detail?: DownloadDetail;
 };
 
 type ActiveDownloadsState = {
@@ -46,7 +50,7 @@ type ActiveDownloadsState = {
   /** Records where a task downloads from, so it can be retried after a failure. */
   setSource: (
     baseId: string,
-    source: { videoUrl: string; videoId: string; quality: string }
+    source: { videoUrl: string; videoId: string; quality: string; detail?: DownloadDetail }
   ) => void;
   /** Resets a failed task back to `preparing` so the same row can be retried. */
   restart: (baseId: string) => void;

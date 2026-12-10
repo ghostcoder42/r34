@@ -1,9 +1,21 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as React from 'react';
 
+import type { VideoDetail } from '@/lib/r34/types';
 import { getItem, removeItem, setItem } from '@/lib/storage';
 
 const DOWNLOAD_METADATA_KEY = 'download_metadata';
+
+/**
+ * What the video's page said when the download was made, beyond what the
+ * record already holds. Kept with the file so the post screen can still show
+ * it once the site's page is gone; downloads made before this was kept have
+ * none.
+ */
+type DownloadDetail = Omit<
+  VideoDetail,
+  'id' | 'slug' | 'title' | 'thumbnail' | 'formats' | 'uploader' | 'uploaderMemberId'
+>;
 
 type DownloadMetadata = {
   videoId: string;
@@ -16,6 +28,7 @@ type DownloadMetadata = {
   slug?: string;
   uploader?: string;
   uploaderMemberId?: string;
+  detail?: DownloadDetail;
 };
 
 type DownloadStore = {
@@ -81,6 +94,26 @@ export async function saveDownloadMetadata(metadata: DownloadMetadata): Promise<
   const store = getDownloadStore();
   store[metadata.videoId] = metadata;
   await saveDownloadStore(store);
+}
+
+/**
+ * Keeps what the video's page said next to the given downloads. Returns the
+ * records as stored — empty when there was none to update.
+ */
+export async function saveDownloadDetail(
+  videoIds: string[],
+  detail: DownloadDetail
+): Promise<DownloadMetadata[]> {
+  const store = getDownloadStore();
+  const updated: DownloadMetadata[] = [];
+  for (const videoId of videoIds) {
+    const metadata = store[videoId];
+    if (!metadata) continue;
+    store[videoId] = { ...metadata, detail };
+    updated.push(store[videoId]);
+  }
+  if (updated.length > 0) await saveDownloadStore(store);
+  return updated;
 }
 
 export async function deleteDownload(videoId: string): Promise<void> {
@@ -167,4 +200,4 @@ export function useDownloads(): {
   };
 }
 
-export type { DownloadMetadata };
+export type { DownloadDetail, DownloadMetadata };

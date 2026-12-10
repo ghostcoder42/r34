@@ -6,6 +6,11 @@ import { useMemberVideos, useModelVideos, useVideoDetail, useVideos } from './vi
 const fixturesDir = join(__dirname, '..', '..', '__mocks__', 'fixtures');
 const loadFixture = (name: string) => readFileSync(join(fixturesDir, name), 'utf-8');
 
+jest.mock('@/lib/r34/detail-cache', () => ({
+  rememberVideoDetail: jest.fn(),
+  recalledVideoDetail: jest.fn(),
+}));
+
 jest.mock('@/lib/r34/scraper', () => {
   const actual = jest.requireActual('@/lib/r34/scraper');
   return {
@@ -18,6 +23,10 @@ type Page = { data: { id: string }[]; nextCursor?: number };
 
 const getFetchPage = () =>
   (jest.requireMock('@/lib/r34/scraper') as { fetchPage: jest.Mock }).fetchPage;
+
+const getRemember = () =>
+  (jest.requireMock('@/lib/r34/detail-cache') as { rememberVideoDetail: jest.Mock })
+    .rememberVideoDetail;
 
 describe('video-queries', () => {
   describe('useVideos fetcher', () => {
@@ -95,11 +104,14 @@ describe('video-queries', () => {
   });
 
   describe('useVideoDetail fetcher', () => {
+    const fetcher = useVideoDetail.fetcher as (vars: unknown) => Promise<unknown>;
+
+    beforeEach(() => getRemember().mockClear());
+
     it('fetches and parses video detail', async () => {
       const fetchPage = getFetchPage();
       fetchPage.mockResolvedValueOnce(loadFixture('video-detail.html'));
 
-      const fetcher = useVideoDetail.fetcher as (vars: unknown) => Promise<unknown>;
       const result = await fetcher({
         id: '4406161',
         slug: 'starfire-quick-hot-encounter',
@@ -111,6 +123,18 @@ describe('video-queries', () => {
           slug: 'starfire-quick-hot-encounter',
         })
       );
+    });
+
+    it("remembers the page it loaded, for when the site's own is gone", async () => {
+      getFetchPage().mockResolvedValueOnce(loadFixture('video-detail.html'));
+
+      const result = await fetcher({
+        id: '4406161',
+        slug: 'starfire-quick-hot-encounter',
+      });
+
+      expect(getRemember()).toHaveBeenCalledTimes(1);
+      expect(getRemember()).toHaveBeenCalledWith(result);
     });
   });
 
