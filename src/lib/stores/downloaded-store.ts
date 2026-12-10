@@ -5,8 +5,9 @@ import {
   deleteDownload,
   getAllDownloads,
   reconcileDownloads,
+  saveDownloadDetail,
 } from '@/lib/download';
-import type { DownloadMetadata } from '@/lib/download';
+import type { DownloadDetail, DownloadMetadata } from '@/lib/download';
 import { restoreUnfinishedDownloads, useActiveDownloadsStore } from './active-downloads-store';
 
 /**
@@ -27,6 +28,11 @@ type DownloadedState = {
   loaded: boolean;
   hydrate: () => Promise<void>;
   register: (meta: DownloadMetadata) => void;
+  /**
+   * Keeps what the video's page said next to this video's downloads — those
+   * made before pages were kept with them, while their page can still be had.
+   */
+  keepDetail: (baseId: string, detail: DownloadDetail) => Promise<void>;
   remove: (compositeVideoId: string) => Promise<void>;
   clearAll: () => Promise<void>;
 };
@@ -62,6 +68,20 @@ export const useDownloadedStore = create<DownloadedState>((set) => ({
       downloadedBaseIds.add(baseIdOf(meta.videoId));
       return { entries, downloadedBaseIds };
     });
+  },
+
+  keepDetail: async (baseId, detail) => {
+    const targets = useDownloadedStore
+      .getState()
+      .entries.filter((e) => baseIdOf(e.videoId) === baseId && !e.detail)
+      .map((e) => e.videoId);
+    if (targets.length === 0) return;
+    const stored = await saveDownloadDetail(targets, detail);
+    if (stored.length === 0) return;
+    // In place: the list keeps its order.
+    set((s) => ({
+      entries: s.entries.map((e) => stored.find((u) => u.videoId === e.videoId) ?? e),
+    }));
   },
 
   remove: async (compositeVideoId) => {

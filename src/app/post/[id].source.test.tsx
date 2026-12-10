@@ -125,6 +125,28 @@ jest.mock('@/lib/hooks', () => ({
   }),
 }));
 
+// Only what the post screen asks of the download records: keeping a page next
+// to them. It answers with the records as it would have stored them.
+jest.mock('@/lib/download', () => ({
+  clearAllDownloads: jest.fn(),
+  deleteDownload: jest.fn(),
+  getAllDownloads: jest.fn().mockResolvedValue([]),
+  reconcileDownloads: jest.fn().mockResolvedValue(0),
+  saveDownloadDetail: jest.fn(async (videoIds: string[], detail: unknown) =>
+    videoIds.map((videoId) => ({
+      videoId,
+      title: 'Test Video',
+      thumbnail: '',
+      uri: `file:///documents/videos/${videoId}.mp4`,
+      size: 1,
+      quality: videoId.split('_').pop(),
+      downloadedAt: 1,
+      slug: 'my-video',
+      detail,
+    }))
+  ),
+}));
+
 import { resources } from '@/lib/i18n/resources';
 import { useDownloadedStore } from '@/lib/stores/downloaded-store';
 import { useFavoritesStore } from '@/lib/stores/favorites-store';
@@ -485,6 +507,49 @@ describe('Post screen — the page is gone, all the app knows is shown', () => {
     // The saved page has no categories; the download's page has.
     expect(screen.getByText('3D')).toBeTruthy();
     expect(lastPlayerSource()).toBe(LOCAL_480P);
+  });
+
+  it('keeps what the live page says next to a download made without it', async () => {
+    mockDownloadState.existingFiles.add('v1_480p');
+    seedDownload('480p');
+    mockDetailState.data = {
+      id: 'v1',
+      slug: 'my-video',
+      title: 'Test Video',
+      thumbnail: '',
+      duration: '2:00',
+      views: '10',
+      rating: '4.8',
+      formats: NETWORK_FORMATS,
+      tags: [{ id: '7', name: 'live tag' }],
+      categories: ['3D'],
+      artists: [{ name: 'Live Artist', slug: 'live-artist' }],
+      description: 'From the live page.',
+    };
+
+    await setup(<Post />);
+
+    await waitFor(() =>
+      expect(useDownloadedStore.getState().entries[0]?.detail).toEqual({
+        duration: '2:00',
+        views: '10',
+        rating: '4.8',
+        previewUrl: undefined,
+        tags: [{ id: '7', name: 'live tag' }],
+        categories: ['3D'],
+        artists: [{ name: 'Live Artist', slug: 'live-artist' }],
+        description: 'From the live page.',
+      })
+    );
+  });
+
+  it('leaves a download that already keeps its page alone', async () => {
+    seedDownloadRecord(KEPT_PAGE);
+
+    await setup(<Post />);
+    await waitFor(() => expect(lastPlayerSource()).toBe(LOCAL_480P));
+
+    expect(useDownloadedStore.getState().entries[0]?.detail).toBe(KEPT_PAGE);
   });
 });
 

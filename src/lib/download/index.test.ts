@@ -3,6 +3,7 @@ import {
   deleteDownload,
   getAllDownloads,
   getDownloadByVideoId,
+  saveDownloadDetail,
   saveDownloadMetadata,
 } from './index';
 
@@ -84,6 +85,45 @@ describe('download', () => {
       const download = await getDownloadByVideoId('123');
 
       expect(download).toEqual(mockMetadata);
+    });
+  });
+
+  describe('saveDownloadDetail', () => {
+    const detail = {
+      duration: '1:00',
+      views: '10',
+      rating: '',
+      tags: [{ id: '7', name: 'tag' }],
+      categories: ['3D'],
+      artists: [],
+      description: 'From the page.',
+    };
+
+    it('keeps the page next to the given downloads, the rest of each record as it was', async () => {
+      await saveDownloadMetadata(mockMetadata);
+      await saveDownloadMetadata({
+        ...mockMetadata,
+        videoId: '123_480p',
+        quality: '480p',
+        uri: 'file:///downloads/test_480p.mp4',
+      });
+
+      const updated = await saveDownloadDetail(['123', '123_480p', '123_360p'], detail);
+
+      expect(updated.map((m) => [m.videoId, m.detail])).toEqual([
+        ['123', detail],
+        ['123_480p', detail],
+      ]);
+      expect(await getDownloadByVideoId('123_480p')).toMatchObject({
+        quality: '480p',
+        uri: 'file:///downloads/test_480p.mp4',
+        uploader: 'TestUser',
+        detail,
+      });
+    });
+
+    it('has nothing to store when there is no such download', async () => {
+      expect(await saveDownloadDetail(['123'], detail)).toEqual([]);
     });
   });
 

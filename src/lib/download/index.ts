@@ -96,6 +96,26 @@ export async function saveDownloadMetadata(metadata: DownloadMetadata): Promise<
   await saveDownloadStore(store);
 }
 
+/**
+ * Keeps what the video's page said next to the given downloads. Returns the
+ * records as stored — empty when there was none to update.
+ */
+export async function saveDownloadDetail(
+  videoIds: string[],
+  detail: DownloadDetail
+): Promise<DownloadMetadata[]> {
+  const store = getDownloadStore();
+  const updated: DownloadMetadata[] = [];
+  for (const videoId of videoIds) {
+    const metadata = store[videoId];
+    if (!metadata) continue;
+    store[videoId] = { ...metadata, detail };
+    updated.push(store[videoId]);
+  }
+  if (updated.length > 0) await saveDownloadStore(store);
+  return updated;
+}
+
 export async function deleteDownload(videoId: string): Promise<void> {
   const store = getDownloadStore();
   const metadata = store[videoId];

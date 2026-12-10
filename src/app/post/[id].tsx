@@ -20,7 +20,7 @@ import { endVideoOpen } from '@/lib/navigation/open-guard';
 import { artistChipLabel } from '@/lib/r34/artists';
 import { recalledVideoDetail } from '@/lib/r34/detail-cache';
 import { fetchErrorMessage } from '@/lib/r34/fetch-error';
-import { toLocalDetail } from '@/lib/r34/offline-detail';
+import { pageDetailOf, toLocalDetail } from '@/lib/r34/offline-detail';
 import { buildVideoUrl } from '@/lib/r34/scraper';
 import type { VideoDetail } from '@/lib/r34/types';
 import { baseIdOf, useDownloadedStore } from '@/lib/stores/downloaded-store';
@@ -179,6 +179,17 @@ export default function Post(): React.ReactElement | null {
   // says — so it shows right away, offline or not.
   const pageGone = !isPending && Boolean(isError || networkData);
   const data = liveData ?? (downloaded || pageGone ? localData : undefined) ?? networkData;
+  // A download made before pages were kept with them: add what the page says,
+  // while it is still there to be had.
+  const keepDownloadDetail = useDownloadedStore((s) => s.keepDetail);
+  const downloadLacksDetail = useDownloadedStore((s) =>
+    s.entries.some((e) => baseIdOf(e.videoId) === local.id && !e.detail)
+  );
+  React.useEffect(() => {
+    if (liveData && downloadLacksDetail) {
+      void keepDownloadDetail(local.id, pageDetailOf(liveData));
+    }
+  }, [liveData, downloadLacksDetail, keepDownloadDetail, local.id]);
   const addHistory = useHistoryStore((s) => s.addHistory);
 
   // Playback: source selection, native player, autoplay lifecycle, fullscreen.

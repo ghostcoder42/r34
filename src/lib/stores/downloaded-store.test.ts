@@ -3,10 +3,16 @@ jest.mock('@/lib/download', () => ({
   deleteDownload: jest.fn(),
   getAllDownloads: jest.fn(),
   reconcileDownloads: jest.fn().mockResolvedValue(0),
+  saveDownloadDetail: jest.fn(),
 }));
 
-import type { DownloadMetadata } from '@/lib/download';
-import { clearAllDownloads, deleteDownload, getAllDownloads } from '@/lib/download';
+import type { DownloadDetail, DownloadMetadata } from '@/lib/download';
+import {
+  clearAllDownloads,
+  deleteDownload,
+  getAllDownloads,
+  saveDownloadDetail,
+} from '@/lib/download';
 
 import { baseIdOf, useDownloadedStore } from './downloaded-store';
 
@@ -96,5 +102,55 @@ describe('useDownloadedStore', () => {
     expect(state.entries).toHaveLength(0);
     expect(state.downloadedBaseIds.size).toBe(0);
     expect(state.loaded).toBe(true);
+  });
+});
+
+describe('keepDetail', () => {
+  const detail: DownloadDetail = {
+    duration: '1:00',
+    views: '10',
+    rating: '',
+    tags: [{ id: '7', name: 'tag' }],
+    categories: [],
+    artists: [],
+    description: 'From the page.',
+  };
+
+  it("keeps the page next to a video's downloads made without it, where they are in the list", async () => {
+    const kept720 = { ...makeMeta('1_720p'), detail };
+    const kept480 = { ...makeMeta('1_480p'), detail };
+    (saveDownloadDetail as jest.Mock).mockResolvedValue([kept720, kept480]);
+    useDownloadedStore.setState({
+      entries: [
+        makeMeta('2_1080p'),
+        makeMeta('1_720p'),
+        makeMeta('1_480p'),
+        { ...makeMeta('1_360p'), detail },
+      ],
+      downloadedBaseIds: new Set(['1', '2']),
+      loaded: true,
+    });
+
+    await useDownloadedStore.getState().keepDetail('1', detail);
+
+    expect(saveDownloadDetail).toHaveBeenCalledWith(['1_720p', '1_480p'], detail);
+    expect(useDownloadedStore.getState().entries).toEqual([
+      makeMeta('2_1080p'),
+      kept720,
+      kept480,
+      { ...makeMeta('1_360p'), detail },
+    ]);
+  });
+
+  it('has nothing to do once every download of the video keeps its page', async () => {
+    useDownloadedStore.setState({
+      entries: [{ ...makeMeta('1_720p'), detail }],
+      downloadedBaseIds: new Set(['1']),
+      loaded: true,
+    });
+
+    await useDownloadedStore.getState().keepDetail('1', detail);
+
+    expect(saveDownloadDetail).not.toHaveBeenCalled();
   });
 });
