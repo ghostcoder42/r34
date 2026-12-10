@@ -2,7 +2,7 @@ import { useReactQueryDevTools } from '@dev-plugins/react-query';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import * as React from 'react';
 
-import { listFilterQuery } from '@/lib/r34/list-filters';
+import { listFilterQuery, skipListQuery } from '@/lib/r34/list-filters';
 import { useListFilterStore } from '@/lib/stores/list-filter-store';
 
 export const queryClient = new QueryClient({
@@ -15,11 +15,10 @@ export const queryClient = new QueryClient({
   },
 });
 
-/**
- * Root of every query key that holds a site list the content filters apply
- * to. A member's own page is never filtered, so `memberVideos` is not here.
- */
+/** Root of every query key that holds a site list the content filters apply to. */
 const LIST_QUERY_ROOTS = ['videos', 'modelVideos', 'search', 'tagVideos'];
+/** A member's own pages take none of those filters, only the skip list. */
+const SKIP_LIST_QUERY_ROOTS = ['memberVideos'];
 
 export function APIProvider({ children }: { children: React.ReactNode }) {
   useReactQueryDevTools(queryClient);
@@ -30,14 +29,23 @@ export function APIProvider({ children }: { children: React.ReactNode }) {
   // refetch: changing a filter looked as if it did nothing. Dropping the
   // cached lists makes the ones on screen load again, the others next time
   // they open. What matters is the request, so a change that leaves it as it
-  // was reloads nothing.
+  // was reloads nothing. A member's pages go with the skip list alone.
   React.useEffect(() => {
-    let query = listFilterQuery(useListFilterStore.getState().filters);
+    const current = () => {
+      const filters = useListFilterStore.getState().filters;
+      return [listFilterQuery(filters), skipListQuery(filters)] as const;
+    };
+    let [query, skip] = current();
     return useListFilterStore.subscribe(() => {
-      const next = listFilterQuery(useListFilterStore.getState().filters);
-      if (next === query) return;
-      query = next;
-      for (const root of LIST_QUERY_ROOTS) {
+      const [nextQuery, nextSkip] = current();
+      if (nextQuery === query) return;
+      const skipChanged = nextSkip !== skip;
+      query = nextQuery;
+      skip = nextSkip;
+      const roots = skipChanged
+        ? [...LIST_QUERY_ROOTS, ...SKIP_LIST_QUERY_ROOTS]
+        : LIST_QUERY_ROOTS;
+      for (const root of roots) {
         void queryClient.resetQueries({ queryKey: [root] });
       }
     });

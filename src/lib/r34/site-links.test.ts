@@ -18,7 +18,8 @@ describe('incoming search and category links', () => {
     const q = parseSiteUrl(url)?.params.q;
 
     expect(q).toBe(term);
-    expect(buildListUrl({ search: q })).toBe(url);
+    // Every list address carries the skip list (see list-filters).
+    expect(buildListUrl({ search: q })).toBe(`${url}?temp_skip_items=tag:0`);
   });
 
   it('lists a category link under the same search as its display name', () => {
@@ -27,9 +28,11 @@ describe('incoming search and category links', () => {
     const name = parseSiteUrl('https://rule34video.com/categories/one-piece/')?.params.name;
 
     expect(name).toBe('one piece');
-    expect(buildListUrl({ category: name })).toBe('https://rule34video.com/search/one-piece/');
+    expect(buildListUrl({ category: name })).toBe(
+      'https://rule34video.com/search/one-piece/?temp_skip_items=tag:0'
+    );
     expect(buildListUrl({ category: 'One Piece' })).toBe(
-      'https://rule34video.com/search/one-piece/'
+      'https://rule34video.com/search/one-piece/?temp_skip_items=tag:0'
     );
   });
 });

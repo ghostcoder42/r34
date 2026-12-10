@@ -5,7 +5,7 @@ import {
   classifyTransportError,
   httpErrorDetail,
 } from '@/lib/r34/fetch-error';
-import { listFilterQuery } from '@/lib/r34/list-filters';
+import { listFilterQuery, skipListQuery } from '@/lib/r34/list-filters';
 import { useListFilterStore } from '@/lib/stores/list-filter-store';
 import type { VideoDetail, VideoFormat, VideoListItem } from './types';
 
@@ -455,10 +455,12 @@ export function buildListUrl(params: {
     url = `${BASE_URL}/latest-updates/${page}/`;
   }
 
-  // A member's own page is left as it is. The site offers no filters there
-  // and ignores the type groups on it, so a profile always shows everything
-  // that member uploaded.
-  if (member) return url;
+  // A member's own page takes none of the panel's filters — the site ignores
+  // types, quality or sort there. It is still a list, though, so it gets the
+  // skip list: the site keeps that one as a cookie and applies it to every
+  // list, and the list the app sent earlier would go on hiding a member's
+  // uploads after the user blocked nothing anymore.
+  if (member) return appendQuery(url, skipListQuery(useListFilterStore.getState().filters));
 
   // Apply the user's filters. The site takes its own filter panel as query
   // params (a `?flag1=` list gives the exact same multi-select result as its
@@ -468,10 +470,12 @@ export function buildListUrl(params: {
   return appendFilters(url);
 }
 
-/** Appends the settings' filters as a query string, when any is set. */
+/** Appends the settings' filters as a query string. */
 function appendFilters(url: string): string {
-  const query = listFilterQuery(useListFilterStore.getState().filters);
-  if (!query) return url;
+  return appendQuery(url, listFilterQuery(useListFilterStore.getState().filters));
+}
+
+function appendQuery(url: string, query: string): string {
   return `${url}${url.includes('?') ? '&' : '?'}${query}`;
 }
 

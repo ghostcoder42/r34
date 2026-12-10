@@ -41,7 +41,7 @@ describe('video-queries', () => {
 
       const result = await fetcher({}, { pageParam: 1 });
 
-      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/');
+      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/?temp_skip_items=tag:0');
       expect(result).toEqual({
         data: expect.arrayContaining([expect.objectContaining({ id: '4757891' })]),
         nextCursor: 2,
@@ -73,7 +73,9 @@ describe('video-queries', () => {
 
       const result = await fetcher({ search: 'straight' }, { pageParam: 2 });
 
-      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/search/straight/2/');
+      expect(fetchPage).toHaveBeenCalledWith(
+        'https://rule34video.com/search/straight/2/?temp_skip_items=tag:0'
+      );
       expect(result.data.length).toBeGreaterThan(0);
       expect(result.nextCursor).toBe(3);
     });
@@ -98,7 +100,9 @@ describe('video-queries', () => {
 
       const result = await fetcher({ category: 'Ben 10' }, { pageParam: 2 });
 
-      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/search/ben-10/2/');
+      expect(fetchPage).toHaveBeenCalledWith(
+        'https://rule34video.com/search/ben-10/2/?temp_skip_items=tag:0'
+      );
       expect(result.nextCursor).toBe(3);
     });
   });
@@ -150,7 +154,9 @@ describe('video-queries', () => {
 
       const result = await fetcher({ modelSlug: 'jackerman' }, { pageParam: 1 });
 
-      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/models/jackerman/1/');
+      expect(fetchPage).toHaveBeenCalledWith(
+        'https://rule34video.com/models/jackerman/1/?temp_skip_items=tag:0'
+      );
       expect(result).toEqual({
         data: expect.arrayContaining([expect.objectContaining({ id: '4757891' })]),
         nextCursor: 2,
@@ -163,7 +169,9 @@ describe('video-queries', () => {
 
       const result = await fetcher({ modelSlug: 'jackerman' }, { pageParam: 2 });
 
-      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/models/jackerman/2/');
+      expect(fetchPage).toHaveBeenCalledWith(
+        'https://rule34video.com/models/jackerman/2/?temp_skip_items=tag:0'
+      );
       expect(result.data.length).toBeGreaterThan(0);
       expect(result.nextCursor).toBeUndefined();
     });
@@ -181,7 +189,9 @@ describe('video-queries', () => {
 
       const result = await fetcher({ memberId: '26564' }, { pageParam: 1 });
 
-      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/members/26564/');
+      expect(fetchPage).toHaveBeenCalledWith(
+        'https://rule34video.com/members/26564/?temp_skip_items=tag:0'
+      );
       expect(result).toEqual({
         // Only the uploads: the profile also lists the member's favourites.
         data: [
@@ -199,7 +209,7 @@ describe('video-queries', () => {
       const result = await fetcher({ memberId: '26564' }, { pageParam: 121 });
 
       expect(fetchPage).toHaveBeenCalledWith(
-        'https://rule34video.com/members/26564/?from_videos=121'
+        'https://rule34video.com/members/26564/?from_videos=121&temp_skip_items=tag:0'
       );
       expect(result.data.map((v) => v.id)).toEqual(['3055385']);
       expect(result.nextCursor).toBeUndefined();

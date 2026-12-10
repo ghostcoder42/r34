@@ -4,8 +4,8 @@
  * Everything here mirrors the site's filter panel, parameter for parameter:
  * a video has one type and may have a source; a list can be narrowed by
  * quality, duration, upload date, uploader, category, tag or artist, and
- * ordered otherwise. The query built here is what every list request carries
- * (except a member's own page, which the site never filters).
+ * ordered otherwise. The query built here is what every list request carries,
+ * except a member's own page, which takes the skip list only.
  */
 
 /** What the site files a video under. A video has exactly one of these. */
@@ -100,9 +100,38 @@ function groupIds(filters: ListFilters): string[] {
   return [...filters.types, ...filters.sources];
 }
 
+/** A skip list that matches nothing: the site has no tag with the id 0. */
+const NO_SKIPS = 'tag:0';
+
 /**
- * The query string the site's list pages take ("a=b&c=d"), or '' when nothing
- * is filtered. The values are ids and codes, so nothing in them needs escaping.
+ * What the site is asked to leave out of its lists, as one `temp_skip_items`
+ * value: the blocked categories, tags and artists as typed ids.
+ *
+ * The site answers a request carrying `temp_skip_items` by storing that list
+ * as a cookie and applying it to every list asked for afterwards, with or
+ * without the parameter. So the list is sent every time, never left out when
+ * nothing is blocked: the last one sent would otherwise go on filtering, and
+ * an empty value leaves it as it is. A list that matches nothing is what makes
+ * the site drop the cookie again.
+ */
+export function skipListValue(filters: ListFilters): string {
+  const skipped = [
+    ...filters.blockedCategories.map((item) => `cat:${item.id}`),
+    ...filters.blockedTags.map((item) => `tag:${item.id}`),
+    ...filters.blockedArtists.map((item) => `model:${item.id}`),
+  ];
+  return skipped.length > 0 ? skipped.join(',') : NO_SKIPS;
+}
+
+/** The skip list as the parameter the site takes ("temp_skip_items=…"). */
+export function skipListQuery(filters: ListFilters): string {
+  return `temp_skip_items=${skipListValue(filters)}`;
+}
+
+/**
+ * The query string the site's list pages take ("a=b&c=d"). The values are ids
+ * and codes, so nothing in them needs escaping. It never comes out empty: the
+ * skip list is always part of it.
  */
 export function listFilterQuery(filters: ListFilters): string {
   const params: [string, string][] = [];
@@ -123,14 +152,7 @@ export function listFilterQuery(filters: ListFilters): string {
   if (filters.categories.length > 0) {
     params.push(['category_ids', filters.categories.map((item) => item.id).join(',')]);
   }
-
-  // The site keeps what to leave out as one list of typed ids.
-  const skipped = [
-    ...filters.blockedCategories.map((item) => `cat:${item.id}`),
-    ...filters.blockedTags.map((item) => `tag:${item.id}`),
-    ...filters.blockedArtists.map((item) => `model:${item.id}`),
-  ];
-  if (skipped.length > 0) params.push(['temp_skip_items', skipped.join(',')]);
+  params.push(['temp_skip_items', skipListValue(filters)]);
 
   return params.map(([key, value]) => `${key}=${value}`).join('&');
 }

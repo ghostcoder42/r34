@@ -84,7 +84,7 @@
   },
   "filters": {
     "title": "Content filters",
-    "intro": "Apply to the home, search, tag and artist lists, the same as the filters on the site. Member pages are never filtered.",
+    "intro": "Apply to the home, search, tag and artist lists, the same as the filters on the site. Member pages only take the blocked categories, tags and artists.",
     "content": "Content",
     "type": "Type",
     "type_hint": "A video has one type. Several picked: any of them. None picked: every type.",

@@ -32,7 +32,9 @@ describe('r34Client', () => {
       fetchPage.mockResolvedValueOnce(loadFixture('video-list-search.html'));
       const result = await r34Client.search({ query: 'zone' });
 
-      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/search/zone/');
+      expect(fetchPage).toHaveBeenCalledWith(
+        'https://rule34video.com/search/zone/?temp_skip_items=tag:0'
+      );
       expect(result.data.length).toBeGreaterThan(0);
       expect(result.data[0]).toEqual(expect.objectContaining({ id: '3064849' }));
     });
@@ -42,14 +44,18 @@ describe('r34Client', () => {
       await r34Client.search({ query: 'big breasts' });
 
       // A dash, not "%20": the site answers that with a 403.
-      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/search/big-breasts/');
+      expect(fetchPage).toHaveBeenCalledWith(
+        'https://rule34video.com/search/big-breasts/?temp_skip_items=tag:0'
+      );
     });
 
     it('fetches numbered pages', async () => {
       fetchPage.mockResolvedValueOnce(loadFixture('site-list.html'));
       const result = await r34Client.search({ query: 'zone', page: 2 });
 
-      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/search/zone/2/');
+      expect(fetchPage).toHaveBeenCalledWith(
+        'https://rule34video.com/search/zone/2/?temp_skip_items=tag:0'
+      );
       expect(result.nextCursor).toBe(3);
     });
 
@@ -72,7 +78,9 @@ describe('r34Client', () => {
       fetchPage.mockResolvedValueOnce(loadFixture('video-list-tag.html'));
       const result = await r34Client.getByTag({ tag: '12345' });
 
-      expect(fetchPage).toHaveBeenCalledWith('https://rule34video.com/tags/12345/1/');
+      expect(fetchPage).toHaveBeenCalledWith(
+        'https://rule34video.com/tags/12345/1/?temp_skip_items=tag:0'
+      );
       expect(result.data[0]).toEqual(expect.objectContaining({ id: '4398873' }));
     });
   });
