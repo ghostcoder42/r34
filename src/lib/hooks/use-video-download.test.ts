@@ -73,4 +73,45 @@ describe('useVideoDownload', () => {
     expect(saved.uploader).toBe('TestUser');
     expect(saved.uploaderMemberId).toBe('99999');
   });
+
+  it('keeps what the page says with the download', async () => {
+    const { result } = await renderHook(() =>
+      useVideoDownload({
+        videoUrl: 'https://example.com/video.mp4',
+        videoId: '123_720p',
+        videoTitle: 'My Video',
+        videoDetail: {
+          id: '123',
+          slug: 'my-video',
+          title: 'My Video',
+          thumbnail: '',
+          duration: '1:00',
+          views: '10',
+          rating: '4.5',
+          formats: [{ quality: '720p', url: 'https://example.com/video.mp4', ext: 'mp4' }],
+          tags: [{ id: '7', name: 'tag' }],
+          categories: ['3D'],
+          artists: [],
+          uploader: 'TestUser',
+          description: 'From the page.',
+        },
+      })
+    );
+
+    await result.current.handleDownload();
+
+    const saved = (saveDownloadMetadata as jest.Mock).mock.calls[0][0];
+    // Not the addresses (the file is what was downloaded) nor what the record
+    // already holds (its title, its uploader).
+    expect(saved.detail).toEqual({
+      duration: '1:00',
+      views: '10',
+      rating: '4.5',
+      previewUrl: undefined,
+      tags: [{ id: '7', name: 'tag' }],
+      categories: ['3D'],
+      artists: [],
+      description: 'From the page.',
+    });
+  });
 });

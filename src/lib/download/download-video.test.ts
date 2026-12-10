@@ -104,6 +104,17 @@ const opts = {
   downloadPath: 'videos',
 };
 
+/** What the video's page said when the download was made. */
+const KEPT_PAGE = {
+  duration: '1:00',
+  views: '10',
+  rating: '',
+  tags: [{ id: '7', name: 'tag' }],
+  categories: ['3D'],
+  artists: [],
+  description: 'From the page.',
+};
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockFS.progressCallback = null;
@@ -139,6 +150,24 @@ describe('downloadVideo', () => {
     expect(task?.status).toBe('error');
     expect(task?.error).toBe('network down');
   });
+
+  it('keeps what the page says with the finished download, and with the task until then', async () => {
+    useActiveDownloadsStore.getState().start({ baseId: '1', title: 'My Video', thumbnail: '' });
+    // The transfer stays in flight, to see what the task keeps for a retry.
+    mockFS.downloadAsyncResult = undefined;
+    const pending = downloadVideo({ ...opts, detail: KEPT_PAGE });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(useActiveDownloadsStore.getState().tasks['1']?.detail).toEqual(KEPT_PAGE);
+
+    await cancelDownload('1');
+    await expect(pending).rejects.toThrow('cancelled');
+
+    mockFS.downloadAsyncResult = { uri: 'file:///doc/videos/1_720p.mp4' };
+    useActiveDownloadsStore.getState().start({ baseId: '1', title: 'My Video', thumbnail: '' });
+    await downloadVideo({ ...opts, detail: KEPT_PAGE });
+
+    expect(useDownloadedStore.getState().entries[0]?.detail).toEqual(KEPT_PAGE);
+  }, 15000);
 });
 
 describe('cancelDownload', () => {
@@ -248,6 +277,7 @@ describe('interrupted downloads (app killed mid-transfer)', () => {
       videoUrl: 'https://example.com/v.mp4',
       videoId: '1_720p',
       quality: '720p',
+      detail: KEPT_PAGE,
     });
     useActiveDownloadsStore.getState().setProgress('1', 0.4, 40, 100);
     useActiveDownloadsStore.setState({ tasks: {} }); // app restart
@@ -260,6 +290,9 @@ describe('interrupted downloads (app killed mid-transfer)', () => {
     await retryDownload('1');
 
     expect(useActiveDownloadsStore.getState().tasks['1']).toBeUndefined();
-    expect(useDownloadedStore.getState().entries.some((e) => e.videoId === '1_720p')).toBe(true);
+    const entry = useDownloadedStore.getState().entries.find((e) => e.videoId === '1_720p');
+    expect(entry).toBeTruthy();
+    // The page the task started with is still what the finished download keeps.
+    expect(entry?.detail).toEqual(KEPT_PAGE);
   });
 });

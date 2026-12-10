@@ -2,7 +2,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 
 import { r34Client } from '@/api/common/r34';
 import { saveDownloadMetadata } from '@/lib/download';
-import type { DownloadMetadata } from '@/lib/download';
+import type { DownloadDetail, DownloadMetadata } from '@/lib/download';
 import { getDownloadPath } from '@/lib/hooks/use-download-settings';
 import { buildVideoUrl } from '@/lib/r34/scraper';
 import { useActiveDownloadsStore } from '@/lib/stores/active-downloads-store';
@@ -20,6 +20,8 @@ export type DownloadVideoOptions = {
   slug?: string;
   uploader?: string;
   uploaderMemberId?: string;
+  /** What the video's page says, kept with the finished download. */
+  detail?: DownloadDetail;
   /** Optional local progress callback (kept for the post-page button %). */
   onProgress?: (ratio: number) => void;
 };
@@ -80,6 +82,7 @@ async function finalizeDownload(
     slug,
     uploader,
     uploaderMemberId,
+    detail: opts.detail,
     uri: result.uri,
     size,
     quality,
@@ -135,11 +138,13 @@ export async function downloadVideo(opts: DownloadVideoOptions): Promise<Downloa
   try {
     useActiveDownloadsStore.getState().setStatus(baseId, 'downloading');
     // Remember where this task downloads from so it can be retried after a
-    // failure (persisted with the task for retries across app restarts).
+    // failure (persisted with the task for retries across app restarts), and
+    // what its page said, so the retry ends in a download that keeps it.
     useActiveDownloadsStore.getState().setSource(baseId, {
       videoUrl,
       videoId,
       quality: videoId.split('_').pop() || 'unknown',
+      detail: opts.detail,
     });
     const result = await downloadResumable.downloadAsync();
     return await finalizeDownload(opts, result);
@@ -233,6 +238,7 @@ export async function retryDownload(baseId: string): Promise<boolean> {
         slug: task.slug,
         uploader: task.uploader,
         uploaderMemberId: task.uploaderMemberId,
+        detail: task.detail,
       };
       const resumable = new FileSystem.DownloadResumable(
         task.videoUrl,
@@ -283,6 +289,7 @@ export async function retryDownload(baseId: string): Promise<boolean> {
       slug: task.slug,
       uploader: task.uploader,
       uploaderMemberId: task.uploaderMemberId,
+      detail: task.detail,
     });
     return true;
   } catch (error) {

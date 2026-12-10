@@ -1,6 +1,7 @@
 import { r34Client } from '@/api/common/r34';
 import { downloadVideo } from '@/lib/download/download-video';
 import type { Post } from '@/lib/r34/extractor';
+import { pageDetailOf } from '@/lib/r34/offline-detail';
 import { buildVideoUrl } from '@/lib/r34/scraper';
 import { useActiveDownloadsStore } from '@/lib/stores/active-downloads-store';
 import { useDownloadedStore } from '@/lib/stores/downloaded-store';
@@ -77,6 +78,7 @@ export function useVideoActions(item: ActionableItem) {
         slug: item.slug,
         uploader: detail.uploader,
         uploaderMemberId: detail.uploaderMemberId,
+        detail: pageDetailOf(detail),
       });
       showMessage({ message: 'Downloaded', type: 'success', position: 'top' });
     } catch (error) {

@@ -1,7 +1,10 @@
 import * as FileSystem from 'expo-file-system/legacy';
+import * as React from 'react';
 import { useCallback } from 'react';
 
 import { downloadVideo, retryDownload } from '@/lib/download/download-video';
+import { pageDetailOf } from '@/lib/r34/offline-detail';
+import type { VideoDetail } from '@/lib/r34/types';
 import { useActiveDownload, useActiveDownloadsStore } from '@/lib/stores/active-downloads-store';
 import { baseIdOf, useDownloadedStore } from '@/lib/stores/downloaded-store';
 
@@ -15,6 +18,8 @@ type UseVideoDownloadProps = {
   videoSlug?: string;
   videoUploader?: string;
   videoUploaderMemberId?: string;
+  /** The video's page; what it says beyond the fields above is kept with the download. */
+  videoDetail?: VideoDetail;
 };
 
 /**
@@ -31,8 +36,13 @@ export const useVideoDownload = ({
   videoSlug,
   videoUploader,
   videoUploaderMemberId,
+  videoDetail,
 }: UseVideoDownloadProps) => {
   const { downloadPath } = useDownloadSettings();
+  const detail = React.useMemo(
+    () => (videoDetail ? pageDetailOf(videoDetail) : undefined),
+    [videoDetail]
+  );
 
   const baseId = baseIdOf(videoId);
   const fileUri = `${FileSystem.documentDirectory}${downloadPath}/${videoId}.mp4`;
@@ -73,6 +83,7 @@ export const useVideoDownload = ({
       slug: videoSlug,
       uploader: videoUploader,
       uploaderMemberId: videoUploaderMemberId,
+      detail,
     });
 
     try {
@@ -85,6 +96,7 @@ export const useVideoDownload = ({
         slug: videoSlug,
         uploader: videoUploader,
         uploaderMemberId: videoUploaderMemberId,
+        detail,
       });
     } catch (e) {
       const task = useActiveDownloadsStore.getState().tasks[baseId];
@@ -107,6 +119,7 @@ export const useVideoDownload = ({
     videoSlug,
     videoUploader,
     videoUploaderMemberId,
+    detail,
   ]);
 
   return {

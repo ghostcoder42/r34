@@ -1,6 +1,25 @@
-import type { DownloadMetadata } from '@/lib/download';
+import type { DownloadDetail, DownloadMetadata } from '@/lib/download';
+import type { VideoDetail } from '@/lib/r34/types';
 
-import { toOfflineDetail } from './offline-detail';
+import { pageDetailOf, toOfflineDetail } from './offline-detail';
+
+const page = (): VideoDetail => ({
+  id: '123',
+  slug: 'test-video',
+  title: 'Test Video',
+  thumbnail: 'https://example.com/t.jpg',
+  duration: '10:00',
+  views: '1000',
+  rating: '4.5',
+  previewUrl: 'https://example.com/p.mp4',
+  formats: [{ quality: '720p', url: 'https://cdn.example/123_720.mp4', ext: 'mp4' }],
+  tags: [{ id: '1', name: 'tag one' }],
+  categories: ['3D'],
+  artists: [{ name: 'Artist', slug: 'artist' }],
+  uploader: 'Uploader',
+  uploaderMemberId: '55',
+  description: 'A description.',
+});
 
 const meta = (overrides: Partial<DownloadMetadata> = {}): DownloadMetadata => ({
   videoId: '123_720p',
@@ -11,6 +30,23 @@ const meta = (overrides: Partial<DownloadMetadata> = {}): DownloadMetadata => ({
   quality: '720p',
   downloadedAt: 1000,
   ...overrides,
+});
+
+describe('pageDetailOf', () => {
+  it('keeps what the page says beyond the fields the download record already holds', () => {
+    const kept: DownloadDetail = pageDetailOf(page());
+
+    expect(kept).toEqual({
+      duration: '10:00',
+      views: '1000',
+      rating: '4.5',
+      previewUrl: 'https://example.com/p.mp4',
+      tags: [{ id: '1', name: 'tag one' }],
+      categories: ['3D'],
+      artists: [{ name: 'Artist', slug: 'artist' }],
+      description: 'A description.',
+    });
+  });
 });
 
 describe('toOfflineDetail', () => {

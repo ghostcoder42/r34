@@ -1,9 +1,21 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as React from 'react';
 
+import type { VideoDetail } from '@/lib/r34/types';
 import { getItem, removeItem, setItem } from '@/lib/storage';
 
 const DOWNLOAD_METADATA_KEY = 'download_metadata';
+
+/**
+ * What the video's page said when the download was made, beyond what the
+ * record already holds. Kept with the file so the post screen can still show
+ * it once the site's page is gone; downloads made before this was kept have
+ * none.
+ */
+type DownloadDetail = Omit<
+  VideoDetail,
+  'id' | 'slug' | 'title' | 'thumbnail' | 'formats' | 'uploader' | 'uploaderMemberId'
+>;
 
 type DownloadMetadata = {
   videoId: string;
@@ -16,6 +28,7 @@ type DownloadMetadata = {
   slug?: string;
   uploader?: string;
   uploaderMemberId?: string;
+  detail?: DownloadDetail;
 };
 
 type DownloadStore = {
@@ -167,4 +180,4 @@ export function useDownloads(): {
   };
 }
 
-export type { DownloadMetadata };
+export type { DownloadDetail, DownloadMetadata };

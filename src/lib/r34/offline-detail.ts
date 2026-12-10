@@ -1,6 +1,12 @@
-import type { DownloadMetadata } from '@/lib/download';
+import type { DownloadDetail, DownloadMetadata } from '@/lib/download';
 
 import type { VideoDetail } from './types';
+
+/** What a download keeps of a video's page, beyond what its record already holds. */
+export function pageDetailOf(detail: VideoDetail): DownloadDetail {
+  const { duration, views, rating, previewUrl, tags, categories, artists, description } = detail;
+  return { duration, views, rating, previewUrl, tags, categories, artists, description };
+}
 
 /**
  * Build a minimal VideoDetail from a downloaded item so the post page can

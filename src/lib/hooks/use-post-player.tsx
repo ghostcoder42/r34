@@ -62,6 +62,7 @@ export function usePostPlayer(data: VideoDetail | undefined) {
     videoSlug: data?.slug ?? '',
     videoUploader: data?.uploader ?? '',
     videoUploaderMemberId: data?.uploaderMemberId ?? '',
+    videoDetail: data,
   });
 
   const videoSource =
