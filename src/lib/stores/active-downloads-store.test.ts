@@ -41,13 +41,37 @@ describe('useActiveDownloadsStore', () => {
     expect(task?.startedAt).toBeGreaterThan(0);
   });
 
-  it('setProgress flips to downloading and clamps the ratio', () => {
+  it('setProgress turns a preparing task into a downloading one and clamps the ratio', () => {
     useActiveDownloadsStore.getState().start({ baseId: '1', title: 'T', thumbnail: '' });
-    useActiveDownloadsStore.getState().setProgress('1', 0.5, 50, 100);
+    useActiveDownloadsStore.getState().setProgress('1', 1.5, 150, 100);
 
     const task = useActiveDownloadsStore.getState().tasks['1'];
     expect(task?.status).toBe('downloading');
-    expect(task?.progress).toBe(0.5);
+    expect(task?.progress).toBe(1);
+  });
+
+  it('setProgress does not bring a paused task back to downloading', () => {
+    useActiveDownloadsStore.getState().start({ baseId: '1', title: 'T', thumbnail: '' });
+    useActiveDownloadsStore.getState().setProgress('1', 0.5, 50, 100);
+    useActiveDownloadsStore.getState().setStatus('1', 'paused');
+
+    // The events a pause leaves on their way: the bytes are still worth
+    // showing, but the task stays paused — nothing is downloading any more.
+    useActiveDownloadsStore.getState().setProgress('1', 0.6, 60, 100);
+
+    const task = useActiveDownloadsStore.getState().tasks['1'];
+    expect(task?.status).toBe('paused');
+    expect(task?.progress).toBe(0.6);
+    expect(task?.totalBytesWritten).toBe(60);
+  });
+
+  it.each(['error', 'cancelled'] as const)('setProgress leaves a %s task alone', (status) => {
+    useActiveDownloadsStore.getState().start({ baseId: '1', title: 'T', thumbnail: '' });
+    useActiveDownloadsStore.getState().setStatus('1', status);
+
+    useActiveDownloadsStore.getState().setProgress('1', 0.6, 60, 100);
+
+    expect(useActiveDownloadsStore.getState().tasks['1']?.status).toBe(status);
   });
 
   it('marks progress indeterminate (-1) when total size is unknown', () => {
