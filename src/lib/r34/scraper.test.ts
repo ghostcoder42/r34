@@ -380,21 +380,25 @@ describe('scraper', () => {
 
   describe('buildListUrl', () => {
     // The filters are read when an address is built; leave them as they were.
+    // Nothing blocked, so every address ends with the skip list that matches
+    // nothing (see list-filters).
     afterEach(() => {
       useListFilterStore.setState({ filters: DEFAULT_LIST_FILTERS });
     });
 
     it('builds default URL', () => {
-      expect(buildListUrl({})).toBe('https://rule34video.com/');
+      expect(buildListUrl({})).toBe('https://rule34video.com/?temp_skip_items=tag:0');
     });
 
     it('builds URL with page', () => {
-      expect(buildListUrl({ page: 2 })).toBe('https://rule34video.com/latest-updates/2/');
+      expect(buildListUrl({ page: 2 })).toBe(
+        'https://rule34video.com/latest-updates/2/?temp_skip_items=tag:0'
+      );
     });
 
     it('builds search URL as a slug (page 1 is bare, no /1/)', () => {
       expect(buildListUrl({ search: 'test query' })).toBe(
-        'https://rule34video.com/search/test-query/'
+        'https://rule34video.com/search/test-query/?temp_skip_items=tag:0'
       );
     });
 
@@ -402,30 +406,34 @@ describe('scraper', () => {
       // Both are real URLs on the site. Treating them as AJAX-only kept every
       // search and category list down to its first page.
       expect(buildListUrl({ search: 'test', page: 2 })).toBe(
-        'https://rule34video.com/search/test/2/'
+        'https://rule34video.com/search/test/2/?temp_skip_items=tag:0'
       );
       expect(buildListUrl({ category: 'straight', page: 3 })).toBe(
-        'https://rule34video.com/search/straight/3/'
+        'https://rule34video.com/search/straight/3/?temp_skip_items=tag:0'
       );
     });
 
     it('builds model URL', () => {
       expect(buildListUrl({ model: 'jackerman' })).toBe(
-        'https://rule34video.com/models/jackerman/1/'
+        'https://rule34video.com/models/jackerman/1/?temp_skip_items=tag:0'
       );
     });
 
     it('builds tags URL', () => {
-      expect(buildListUrl({ tags: '12345' })).toBe('https://rule34video.com/tags/12345/1/');
+      expect(buildListUrl({ tags: '12345' })).toBe(
+        'https://rule34video.com/tags/12345/1/?temp_skip_items=tag:0'
+      );
       expect(buildListUrl({ tags: 'nami-one-piece', page: 2 })).toBe(
-        'https://rule34video.com/tags/nami-one-piece/2/'
+        'https://rule34video.com/tags/nami-one-piece/2/?temp_skip_items=tag:0'
       );
     });
 
     it('builds member URLs (?from_videos=N from the second page on)', () => {
-      expect(buildListUrl({ member: '233918' })).toBe('https://rule34video.com/members/233918/');
+      expect(buildListUrl({ member: '233918' })).toBe(
+        'https://rule34video.com/members/233918/?temp_skip_items=tag:0'
+      );
       expect(buildListUrl({ member: '233918', page: 2 })).toBe(
-        'https://rule34video.com/members/233918/?from_videos=2'
+        'https://rule34video.com/members/233918/?from_videos=2&temp_skip_items=tag:0'
       );
     });
 
@@ -433,9 +441,11 @@ describe('scraper', () => {
       // The category screen passes the display name, as decoded from the
       // route ("/category/Ben%2010" → "Ben 10"). A slug is not a term — an
       // incoming /categories/{slug}/ link is decoded first (see site-links).
-      expect(buildListUrl({ category: 'Ben 10' })).toBe('https://rule34video.com/search/ben-10/');
+      expect(buildListUrl({ category: 'Ben 10' })).toBe(
+        'https://rule34video.com/search/ben-10/?temp_skip_items=tag:0'
+      );
       expect(buildListUrl({ category: 'One Piece', page: 2 })).toBe(
-        'https://rule34video.com/search/one-piece/2/'
+        'https://rule34video.com/search/one-piece/2/?temp_skip_items=tag:0'
       );
     });
 
@@ -473,16 +483,31 @@ describe('scraper', () => {
       );
     });
 
-    it("leaves a member's own page unfiltered, whatever the filters", () => {
-      // The site offers no filters on a profile and ignores the type groups
-      // there, so a profile always shows everything that member uploaded.
+    it("gives a member's own page the skip list only, whatever the filters", () => {
+      // The site offers no filter panel on a profile and ignores the type
+      // groups there. Its skip list does apply, though: kept as a cookie, it
+      // filters a profile whether or not the address names it.
       useListFilterStore.setState({
         filters: { ...DEFAULT_LIST_FILTERS, types: ['192'], sort: 'rating' },
       });
 
-      expect(buildListUrl({ member: '233918' })).toBe('https://rule34video.com/members/233918/');
+      expect(buildListUrl({ member: '233918' })).toBe(
+        'https://rule34video.com/members/233918/?temp_skip_items=tag:0'
+      );
       expect(buildListUrl({ member: '233918', page: 2 })).toBe(
-        'https://rule34video.com/members/233918/?from_videos=2'
+        'https://rule34video.com/members/233918/?from_videos=2&temp_skip_items=tag:0'
+      );
+
+      useListFilterStore.setState({
+        filters: {
+          ...DEFAULT_LIST_FILTERS,
+          quality: '3',
+          blockedTags: [{ id: '23', name: 'sound' }],
+          blockedArtists: [{ id: '204', name: 'someone' }],
+        },
+      });
+      expect(buildListUrl({ member: '233918' })).toBe(
+        'https://rule34video.com/members/233918/?temp_skip_items=tag:23,model:204'
       );
     });
   });

@@ -3,14 +3,39 @@ import {
   type ListFilters,
   activeFilterCount,
   listFilterQuery,
+  skipListQuery,
+  skipListValue,
   toListFilters,
   toggled,
 } from './list-filters';
 
 describe('list-filters', () => {
+  describe('skipListValue', () => {
+    it('names the blocked categories, tags and artists as one list of typed ids', () => {
+      const filters: ListFilters = {
+        ...DEFAULT_LIST_FILTERS,
+        blockedCategories: [{ id: '214', name: '2D' }],
+        blockedTags: [{ id: '23', name: 'sound' }],
+        blockedArtists: [{ id: '204', name: 'Unknown Artist' }],
+      };
+
+      expect(skipListValue(filters)).toBe('cat:214,tag:23,model:204');
+      expect(skipListQuery(filters)).toBe('temp_skip_items=cat:214,tag:23,model:204');
+    });
+
+    it('is a list that matches nothing when nothing is blocked', () => {
+      // The site keeps the last list it was sent as a cookie and applies it to
+      // every later list. Leaving the parameter out leaves that cookie as it
+      // is, and so does an empty value; a list that matches nothing is what
+      // makes the site drop it.
+      expect(skipListValue(DEFAULT_LIST_FILTERS)).toBe('tag:0');
+      expect(skipListQuery(DEFAULT_LIST_FILTERS)).toBe('temp_skip_items=tag:0');
+    });
+  });
+
   describe('listFilterQuery', () => {
-    it('asks for nothing when no filter is set', () => {
-      expect(listFilterQuery(DEFAULT_LIST_FILTERS)).toBe('');
+    it('always carries the skip list, alone when no other filter is set', () => {
+      expect(listFilterQuery(DEFAULT_LIST_FILTERS)).toBe('temp_skip_items=tag:0');
     });
 
     it('names every filter by the parameter the site takes', () => {
@@ -44,15 +69,17 @@ describe('list-filters', () => {
         listFilterQuery({ ...DEFAULT_LIST_FILTERS, duration });
 
       // Under a minute has no lower bound on the site — not a zero.
-      expect(withDuration('0-60')).toBe('duration_to=60');
-      expect(withDuration('60-300')).toBe('duration_from=60&duration_to=300');
-      expect(withDuration('1200-')).toBe('duration_from=1200');
+      expect(withDuration('0-60')).toBe('duration_to=60&temp_skip_items=tag:0');
+      expect(withDuration('60-300')).toBe('duration_from=60&duration_to=300&temp_skip_items=tag:0');
+      expect(withDuration('1200-')).toBe('duration_from=1200&temp_skip_items=tag:0');
     });
 
     it('leaves out what is not set', () => {
-      expect(listFilterQuery({ ...DEFAULT_LIST_FILTERS, sources: ['4747'] })).toBe('flag1=4747');
+      expect(listFilterQuery({ ...DEFAULT_LIST_FILTERS, sources: ['4747'] })).toBe(
+        'flag1=4747&temp_skip_items=tag:0'
+      );
       expect(listFilterQuery({ ...DEFAULT_LIST_FILTERS, sort: 'rating_week' })).toBe(
-        'sort_by=rating_week'
+        'sort_by=rating_week&temp_skip_items=tag:0'
       );
       expect(
         listFilterQuery({

@@ -84,7 +84,7 @@
   },
   "filters": {
     "title": "Filtros de contenido",
-    "intro": "Se aplican a las listas de inicio, búsqueda, etiquetas y artistas, igual que los filtros del sitio. Las páginas de miembros nunca se filtran.",
+    "intro": "Se aplican a las listas de inicio, búsqueda, etiquetas y artistas, igual que los filtros del sitio. En las páginas de miembros solo se aplican las categorías, etiquetas y artistas bloqueados.",
     "content": "Contenido",
     "type": "Tipo",
     "type_hint": "Cada vídeo tiene un solo tipo. Varios elegidos: cualquiera de ellos. Ninguno: todos los tipos.",

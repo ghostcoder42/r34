@@ -30,13 +30,14 @@ import { APIProvider, queryClient } from './api-provider';
 const loadFixture = (name: string) =>
   readFileSync(join(__dirname, '..', '..', '..', '__mocks__', 'fixtures', name), 'utf-8');
 
-/** Every query key that holds a filtered site list, plus two that don't. */
+/** Every query key that holds a site list the filter panel narrows. */
 const listKeys = [
   ['videos', {}],
   ['modelVideos', { modelSlug: 'some-model' }],
   ['search', 'query'],
   ['tagVideos', '5'],
 ];
+/** A member's pages carry the skip list alone; a video page no filter at all. */
 const memberKey = ['memberVideos', { memberId: '7' }];
 const videoPageKey = ['video', { id: '1', slug: 'some-video' }];
 
@@ -75,7 +76,21 @@ describe('APIProvider', () => {
     }
   });
 
-  it('keeps what the filters do not concern: member pages, video pages, and lists while the request stays the same', async () => {
+  it("drops a member's cached pages too once the skip list changes", async () => {
+    await render(<APIProvider>{null}</APIProvider>);
+    seedCache();
+
+    await act(async () => {
+      useListFilterStore.getState().pick('blockedTags', { id: '23', name: 'sound' });
+    });
+
+    for (const key of [...listKeys, memberKey]) {
+      expect(queryClient.getQueryData(key)).toBeUndefined();
+    }
+    expect(queryClient.getQueryData(videoPageKey)).toEqual({ seeded: 'video' });
+  });
+
+  it('keeps what a filter change leaves alone: video pages, a member, lists asked for the same way', async () => {
     await render(<APIProvider>{null}</APIProvider>);
     seedCache();
 
@@ -95,6 +110,7 @@ describe('APIProvider', () => {
     for (const key of listKeys) {
       expect(queryClient.getQueryData(key)).toBeUndefined();
     }
+    // Only the skip list reaches a member's pages, and it did not change.
     expect(queryClient.getQueryData(memberKey)).toEqual({ seeded: 'memberVideos' });
     expect(queryClient.getQueryData(videoPageKey)).toEqual({ seeded: 'video' });
   });
@@ -111,13 +127,15 @@ describe('APIProvider', () => {
       </APIProvider>
     );
     await waitFor(() => expect(mockFetchPage).toHaveBeenCalledTimes(1));
-    expect(mockFetchPage.mock.calls[0][0]).toBe('https://rule34video.com/');
+    expect(mockFetchPage.mock.calls[0][0]).toBe('https://rule34video.com/?temp_skip_items=tag:0');
 
     await act(async () => {
       useListFilterStore.getState().toggle('types', '192');
     });
 
     await waitFor(() => expect(mockFetchPage).toHaveBeenCalledTimes(2));
-    expect(mockFetchPage.mock.calls[1][0]).toBe('https://rule34video.com/?flag1=192');
+    expect(mockFetchPage.mock.calls[1][0]).toBe(
+      'https://rule34video.com/?flag1=192&temp_skip_items=tag:0'
+    );
   });
 });
