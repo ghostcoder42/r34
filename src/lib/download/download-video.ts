@@ -32,10 +32,27 @@ export type DownloadVideoOptions = {
  * disk. Entries are dropped on success, cancel and app restart (resume state
  * is in-memory only; after a restart the partial file's size is the offset).
  */
-const activeResumables = new Map<
-  string,
-  { resumable: FileSystem.DownloadResumable; fileUri: string; opts: DownloadVideoOptions }
->();
+type ActiveTransfer = {
+  resumable: FileSystem.DownloadResumable;
+  fileUri: string;
+  opts: DownloadVideoOptions;
+};
+
+/**
+ * Live resumables, keyed by baseId. Kept on FAILURE too — that is what makes
+ * a retry resumable: the partial file stays, and a resume continues from the
+ * bytes already on disk. Entries are dropped on success, cancel and app
+ * restart (resume state is in-memory only; after a restart the partial file's
+ * size is the offset).
+ */
+const activeResumables = new Map<string, ActiveTransfer>();
+
+/**
+ * The transfer running for a task — or winding down after a pause or a
+ * cancel — keyed by baseId. It settles once the native side has stopped
+ * writing for good, which is the moment the partial file's size is final.
+ */
+const inflight = new Map<string, Promise<FileSystem.FileSystemDownloadResult | undefined>>();
 
 /** Per-baseId throttle state for progress updates (avoids a render storm). */
 const progressTick = new Map<string, number>();
@@ -51,6 +68,26 @@ function reportProgress(baseId: string, written: number, expected: number) {
     .setProgress(baseId, written / Math.max(1, expected), written, expected);
 }
 
+/** Runs a transfer and keeps it as the task's in-flight one (see `inflight`). */
+async function runTransfer(
+  baseId: string,
+  start: () => Promise<FileSystem.FileSystemDownloadResult | undefined>
+): Promise<FileSystem.FileSystemDownloadResult | undefined> {
+  const transfer = start();
+  inflight.set(baseId, transfer);
+  try {
+    return await transfer;
+  } finally {
+    if (inflight.get(baseId) === transfer) inflight.delete(baseId);
+  }
+}
+
+/** Waits until nothing is written for the task any more. */
+async function waitUntilStopped(baseId: string): Promise<void> {
+  const running = inflight.get(baseId);
+  if (running) await running.catch(() => {});
+}
+
 /** Shared success path for downloadAsync() and resumeAsync() results. */
 async function finalizeDownload(
   opts: DownloadVideoOptions,
@@ -61,8 +98,11 @@ async function finalizeDownload(
   if (!result?.uri) {
     throw new Error('Download failed: no file produced');
   }
-  // If the user cancelled during the final stretch, don't register; drop the file.
-  if (useActiveDownloadsStore.getState().tasks[baseId]?.status === 'cancelled') {
+  // Cancelled during the final stretch — or removed meanwhile, which is what
+  // cancelling while the task was still preparing amounts to: don't register;
+  // drop the file.
+  const current = useActiveDownloadsStore.getState().tasks[baseId];
+  if (!current || current.status === 'cancelled') {
     try {
       await FileSystem.deleteAsync(result.uri);
     } catch {
@@ -103,8 +143,8 @@ async function finalizeDownload(
  *
  * Callers should add the task to the active-downloads store (start) BEFORE
  * calling this; downloadVideo then drives progress / complete / fail. This is
- * the from-scratch path — resume goes through retryDownload, which reuses the
- * resumable kept from the failed/paused attempt (or the partial file itself).
+ * the from-scratch path — resume goes through retryDownload, which continues
+ * from the bytes the failed/paused attempt left on disk.
  */
 export async function downloadVideo(opts: DownloadVideoOptions): Promise<DownloadMetadata> {
   const { videoUrl, videoId, downloadPath, onProgress } = opts;
@@ -146,7 +186,7 @@ export async function downloadVideo(opts: DownloadVideoOptions): Promise<Downloa
       quality: videoId.split('_').pop() || 'unknown',
       detail: opts.detail,
     });
-    const result = await downloadResumable.downloadAsync();
+    const result = await runTransfer(baseId, () => downloadResumable.downloadAsync());
     return await finalizeDownload(opts, result);
   } catch (error) {
     // If the task was already removed/marked cancelled/paused, this was user
@@ -168,23 +208,27 @@ export async function downloadVideo(opts: DownloadVideoOptions): Promise<Downloa
 }
 
 /**
- * Pauses an in-flight download (from the library row). pauseAsync stops the
- * native task at a clean boundary and captures the exact resume offset; the
- * task stays in the table as `paused` with its resumable kept for resuming.
+ * Pauses an in-flight download (from the library row): the task stays in the
+ * table as `paused` with its bytes kept for resuming. Returns once the native
+ * side has stopped writing — the pauseAsync() call only cancels the request,
+ * while its writer may land one more buffer.
  */
 export async function pauseDownload(baseId: string): Promise<void> {
   const entry = activeResumables.get(baseId);
   const task = useActiveDownloadsStore.getState().tasks[baseId];
   if (!entry || !task || task.status !== 'downloading') return;
 
-  // Mark first so the downloadAsync() rejection below is understood as a pause.
+  // Mark first so the stopped transfer below is understood as a pause.
   useActiveDownloadsStore.getState().setStatus(baseId, 'paused');
+  // Taken before the pause: this is the transfer to wait for.
+  const stopped = waitUntilStopped(baseId);
   try {
     await entry.resumable.pauseAsync();
   } catch {
     // Pause failed (task already finishing, …) — the final stretch either
     // completes the download or the task stays paused for a disk-offset resume.
   }
+  await stopped;
 }
 
 /**
@@ -203,12 +247,12 @@ async function partialFileInfo(fileUri: string): Promise<number> {
 
 /**
  * Continue a failed OR paused download task (library row / watch button /
- * tile menu). Resumes from the bytes already on disk — either through the
- * resumable kept from the failed/paused attempt, or (after an app restart) by
- * rebuilding one from the partial file's size. Falls back to a fresh download
- * with a re-resolved source when resuming is not possible; returns false when
- * no source can be resolved — the task stays errored and the caller should
- * offer deletion instead.
+ * tile menu). Resumes from the bytes already on disk by rebuilding a resumable
+ * from the partial file's size — for a task kept from this session and for one
+ * restored after an app restart alike. Falls back to a fresh download with a
+ * re-resolved source when resuming is not possible; returns false when no
+ * source can be resolved — the task stays errored and the caller should offer
+ * deletion instead.
  */
 export async function retryDownload(baseId: string): Promise<boolean> {
   const task = useActiveDownloadsStore.getState().tasks[baseId];
@@ -219,29 +263,38 @@ export async function retryDownload(baseId: string): Promise<boolean> {
     useActiveDownloadsStore.getState().setStatus(baseId, 'downloading');
   }
 
-  // 1) Resume an interrupted transfer where it stopped.
-  let entry = activeResumables.get(baseId);
-  if (!entry && task.videoUrl && task.videoId) {
-    // After an app restart there is no live resumable, but the partial file
-    // IS the resume point: its on-disk size is the byte offset (the native
-    // side truncates to it and sends `Range: bytes=<size>-`). A too-low
-    // offset is safe; the file simply resumes from slightly earlier.
-    const fileUri = `${FileSystem.documentDirectory}${getDownloadPath()}/${task.videoId}.mp4`;
+  // 1) Resume where the earlier attempt stopped. The partial file IS the
+  // resume point: its on-disk size is the byte offset (the native side sends
+  // `Range: bytes=<size>-` and appends — an offset below the real size would
+  // duplicate the bytes in between). A pause or a failure only leaves its
+  // transfer once that has settled, but the task can be resumed from another
+  // place the instant it is paused, so wait for whatever is still in flight
+  // before measuring the file.
+  await waitUntilStopped(baseId);
+  const kept = activeResumables.get(baseId);
+  const videoUrl = kept?.opts.videoUrl ?? task.videoUrl;
+  const videoId = kept?.opts.videoId ?? task.videoId;
+  let entry: ActiveTransfer | undefined;
+  if (videoUrl && videoId) {
+    const fileUri =
+      kept?.fileUri ?? `${FileSystem.documentDirectory}${getDownloadPath()}/${videoId}.mp4`;
+    const opts: DownloadVideoOptions = kept
+      ? kept.opts
+      : {
+          videoUrl,
+          videoId,
+          title: task.title,
+          thumbnail: task.thumbnail,
+          downloadPath: getDownloadPath(),
+          slug: task.slug,
+          uploader: task.uploader,
+          uploaderMemberId: task.uploaderMemberId,
+          detail: task.detail,
+        };
     const partial = await partialFileInfo(fileUri);
     if (partial > 0) {
-      const opts: DownloadVideoOptions = {
-        videoUrl: task.videoUrl,
-        videoId: task.videoId,
-        title: task.title,
-        thumbnail: task.thumbnail,
-        downloadPath: getDownloadPath(),
-        slug: task.slug,
-        uploader: task.uploader,
-        uploaderMemberId: task.uploaderMemberId,
-        detail: task.detail,
-      };
       const resumable = new FileSystem.DownloadResumable(
-        task.videoUrl,
+        videoUrl,
         fileUri,
         {},
         (dl) => reportProgress(baseId, dl.totalBytesWritten, dl.totalBytesExpectedToWrite),
@@ -253,27 +306,36 @@ export async function retryDownload(baseId: string): Promise<boolean> {
   }
 
   if (entry) {
+    const { resumable, opts } = entry;
     useActiveDownloadsStore.getState().setStatus(baseId, 'downloading');
     try {
-      const result = await entry.resumable.resumeAsync();
-      await finalizeDownload(entry.opts, result);
+      const result = await runTransfer(baseId, () => resumable.resumeAsync());
+      await finalizeDownload(opts, result);
       activeResumables.delete(baseId);
       return true;
     } catch (error) {
+      // A pause or a cancel ends this transfer the same way a dead one ends
+      // (the native side settles it without a result), but it is the user's
+      // doing: the task stays as they left it, and nothing is restarted.
+      const current = useActiveDownloadsStore.getState().tasks[baseId];
+      if (!current || current.status === 'cancelled') {
+        activeResumables.delete(baseId);
+        return false;
+      }
+      if (current.status === 'paused') return true;
       // Resume didn't work (expired source URL, range rejected, …). Fall
       // through to a fresh download; mark the failure so the row stays
       // actionable if that path also dies immediately.
-      const current = useActiveDownloadsStore.getState().tasks[baseId];
-      if (current && current.status !== 'cancelled' && current.status !== 'paused') {
-        useActiveDownloadsStore
-          .getState()
-          .fail(baseId, error instanceof Error ? error.message : 'Download failed');
-      }
+      useActiveDownloadsStore
+        .getState()
+        .fail(baseId, error instanceof Error ? error.message : 'Download failed');
       activeResumables.delete(baseId);
     }
   }
 
-  // 2) Fresh download, preferring a newly resolved source URL.
+  // 2) Fresh download, preferring a newly resolved source URL. The task may
+  // have been cancelled or removed while step 1 was running.
+  if (!useActiveDownloadsStore.getState().tasks[baseId]) return false;
   const downloadPath = getDownloadPath();
   // Reset synchronously so a second tap (or the failure path below) always
   // sees a consistent task.

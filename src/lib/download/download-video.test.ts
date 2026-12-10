@@ -3,15 +3,30 @@ const mockFS = {
   progressCallback: null as
     | ((d: { totalBytesWritten: number; totalBytesExpectedToWrite: number }) => void)
     | null,
+  /** Settles the transfer that is in flight (see `pendingTransfer`). */
+  settle: null as ((value?: { uri: string }) => void) | null,
   rejectDownload: null as ((e: unknown) => void) | null,
   downloadAsyncResult: { uri: 'file:///doc/videos/1_720p.mp4' } as { uri: string } | undefined,
   shouldThrow: false,
   lastResumeOffset: null as string | undefined | null,
+  /** The offset pauseAsync() reports: the file's length at the instant of the pause. */
+  lastPauseOffset: null as string | undefined | null,
+  /** What is on disk (getInfoAsync's size). */
+  fileSize: 100,
+  /** Bytes the native writer lands after the pause read the file's length. */
+  lateWrite: 0,
+  /** Leave the transfer running past pauseAsync() (it settles only through `settle`). */
+  pauseKeepsRunning: false,
 };
 
 jest.mock('expo-file-system/legacy', () => {
-  const pendingDownload = () =>
+  const FILE = 'file:///doc/videos/1_720p.mp4';
+  // One native transfer: it settles with a result once the whole body is
+  // written, with nothing (`undefined`) when it is cancelled — which is also
+  // what a pause does — or rejects when it dies.
+  const pendingTransfer = () =>
     new Promise<{ uri: string } | undefined>((resolve, reject) => {
+      mockFS.settle = resolve;
       mockFS.rejectDownload = reject;
       if (mockFS.shouldThrow) {
         reject(new Error('network down'));
@@ -20,29 +35,44 @@ jest.mock('expo-file-system/legacy', () => {
       if (mockFS.downloadAsyncResult) {
         resolve(mockFS.downloadAsyncResult);
       }
-      // else: stays pending until cancelDownload rejects it
+      // else: stays pending until it is paused or cancelled, or the test settles it
     });
+  // pauseAsync() cancels the request and reports the file's length right then;
+  // the writer may still land a buffer before the transfer's promise settles.
+  const pause = () => {
+    mockFS.lastPauseOffset = String(mockFS.fileSize);
+    if (!mockFS.pauseKeepsRunning) mockFS.settle?.(undefined);
+    mockFS.fileSize += mockFS.lateWrite;
+    return Promise.resolve({
+      fileUri: FILE,
+      options: {},
+      url: '',
+      resumeData: mockFS.lastPauseOffset,
+    });
+  };
   return {
     documentDirectory: 'file:///doc/',
-    getInfoAsync: jest.fn().mockResolvedValue({ exists: true, size: 100 }),
+    getInfoAsync: jest
+      .fn()
+      .mockImplementation(() =>
+        Promise.resolve({ exists: mockFS.fileSize > 0, uri: FILE, size: mockFS.fileSize })
+      ),
     makeDirectoryAsync: jest.fn(),
     deleteAsync: jest.fn(),
     createDownloadResumable: jest.fn((_url, _uri, _opts, cb) => {
       mockFS.progressCallback = cb;
       return {
-        downloadAsync: jest.fn(() => pendingDownload()),
-        // Pausing does NOT settle downloadAsync — the transfer is parked and
-        // the promise only settles once the task completes or is cancelled.
-        pauseAsync: jest.fn().mockResolvedValue(undefined),
-        cancelAsync: jest.fn(() => {
-          mockFS.rejectDownload?.(new Error('cancelled'));
-        }),
+        downloadAsync: jest.fn(() => pendingTransfer()),
+        pauseAsync: jest.fn(() => pause()),
+        cancelAsync: jest.fn(() => mockFS.settle?.(undefined)),
       };
     }),
-    // Rebuilt by retryDownload after an app restart to resume from the bytes
-    // already on disk (the 5th arg is the resume offset).
+    // Rebuilt by retryDownload to resume from the bytes already on disk (the
+    // 5th arg is the resume offset).
     DownloadResumable: class {
       readonly resumeAsync: jest.Mock;
+      readonly pauseAsync: jest.Mock;
+      readonly cancelAsync: jest.Mock;
       constructor(
         _url: string,
         _uri: string,
@@ -52,7 +82,9 @@ jest.mock('expo-file-system/legacy', () => {
       ) {
         mockFS.progressCallback = cb;
         mockFS.lastResumeOffset = resumeOffset;
-        this.resumeAsync = jest.fn(() => pendingDownload());
+        this.resumeAsync = jest.fn(() => pendingTransfer());
+        this.pauseAsync = jest.fn(() => pause());
+        this.cancelAsync = jest.fn(() => mockFS.settle?.(undefined));
       }
     },
   };
@@ -119,8 +151,14 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockFS.progressCallback = null;
   mockFS.rejectDownload = null;
+  mockFS.settle = null;
   mockFS.downloadAsyncResult = { uri: 'file:///doc/videos/1_720p.mp4' };
   mockFS.shouldThrow = false;
+  mockFS.lastResumeOffset = null;
+  mockFS.lastPauseOffset = null;
+  mockFS.fileSize = 100;
+  mockFS.lateWrite = 0;
+  mockFS.pauseKeepsRunning = false;
   useActiveDownloadsStore.setState({ tasks: {} });
   useDownloadedStore.setState({
     entries: [],
@@ -160,7 +198,9 @@ describe('downloadVideo', () => {
     expect(useActiveDownloadsStore.getState().tasks['1']?.detail).toEqual(KEPT_PAGE);
 
     await cancelDownload('1');
-    await expect(pending).rejects.toThrow('cancelled');
+    // A cancel stops the transfer the same way a pause does: it settles
+    // without a result, which downloadVideo reports as a failure to the caller.
+    await expect(pending).rejects.toThrow('Download failed: no file produced');
 
     mockFS.downloadAsyncResult = { uri: 'file:///doc/videos/1_720p.mp4' };
     useActiveDownloadsStore.getState().start({ baseId: '1', title: 'My Video', thumbnail: '' });
@@ -182,8 +222,8 @@ describe('cancelDownload', () => {
     await cancelDownload('1');
 
     expect(useActiveDownloadsStore.getState().tasks['1']).toBeUndefined();
-    // The in-flight download rejects (cancelled) and does not register.
-    await expect(pending).rejects.toThrow('cancelled');
+    // The in-flight download stops without a result and registers nothing.
+    await expect(pending).rejects.toThrow('Download failed: no file produced');
     expect(useDownloadedStore.getState().entries).toHaveLength(0);
   }, 15000);
 });
@@ -225,16 +265,23 @@ describe('retryDownload', () => {
   it('pauses an in-flight download and keeps the task paused (not failed)', async () => {
     useActiveDownloadsStore.getState().start({ baseId: '1', title: 'My Video', thumbnail: '' });
     mockFS.downloadAsyncResult = undefined; // keep the transfer in flight
-    void downloadVideo(opts); // settles only after resume+completion or cancel
+    // A pause settles the stopped transfer without a result; that rejection
+    // belongs to the caller and must not relabel the task.
+    const pending = downloadVideo(opts);
+    const stopped = pending.catch((e: Error) => e.message);
     await new Promise((r) => setTimeout(r, 50));
     useActiveDownloadsStore.getState().setProgress('1', 0.5, 50, 100);
 
     await pauseDownload('1');
+    await expect(stopped).resolves.toBe('Download failed: no file produced');
 
     const task = useActiveDownloadsStore.getState().tasks['1'];
     expect(task?.status).toBe('paused');
     // The pause kept the progress so the row/bar resume where they stopped.
     expect(task?.progress).toBe(0.5);
+
+    // Drop the kept resumable so it does not leak into the tests that follow.
+    await cancelDownload('1');
   });
 
   it('pauseDownload is a no-op for tasks that are not downloading', async () => {
@@ -266,6 +313,162 @@ describe('retryDownload', () => {
     const task = useActiveDownloadsStore.getState().tasks['1'];
     expect(task?.status).toBe('error');
     expect(task?.error).toBe('No source info to retry this download');
+  });
+});
+
+describe('pause and resume, the way the native side behaves', () => {
+  const FILE = 'file:///doc/videos/1_720p.mp4';
+  const { getInfoAsync, deleteAsync, createDownloadResumable } =
+    jest.requireMock('expo-file-system/legacy');
+  const tick = () => new Promise((r) => setTimeout(r, 50));
+
+  /** An error task with its source, as a failed first attempt leaves it. */
+  const erroredWithSource = () => {
+    useActiveDownloadsStore.getState().start({ baseId: '1', title: 'My Video', thumbnail: '' });
+    useActiveDownloadsStore.getState().setSource('1', {
+      videoUrl: 'https://example.com/v.mp4',
+      videoId: '1_720p',
+      quality: '720p',
+    });
+    useActiveDownloadsStore.getState().fail('1', 'network down');
+  };
+
+  const statuses = () => useActiveDownloadsStore.getState().tasks['1']?.status;
+
+  it('resumes from what is on disk, not from the offset the pause reported', async () => {
+    useActiveDownloadsStore.getState().start({ baseId: '1', title: 'My Video', thumbnail: '' });
+    mockFS.downloadAsyncResult = undefined;
+    mockFS.fileSize = 1000;
+    mockFS.lateWrite = 700;
+    downloadVideo(opts).catch(() => {});
+    await tick();
+
+    await pauseDownload('1');
+    expect(mockFS.lastPauseOffset).toBe('1000');
+
+    const resuming = retryDownload('1');
+    await tick();
+
+    // One more buffer landed after the pause read the length; resuming from
+    // 1000 would write those 700 bytes twice.
+    expect(mockFS.fileSize).toBe(1700);
+    expect(mockFS.lastResumeOffset).toBe('1700');
+    expect(getInfoAsync).toHaveBeenCalledWith(FILE);
+
+    await cancelDownload('1');
+    await expect(resuming).resolves.toBe(false);
+  });
+
+  it('is not done while the transfer is still stopping', async () => {
+    useActiveDownloadsStore.getState().start({ baseId: '1', title: 'My Video', thumbnail: '' });
+    mockFS.downloadAsyncResult = undefined;
+    mockFS.pauseKeepsRunning = true;
+    downloadVideo(opts).catch(() => {});
+    await tick();
+
+    let paused = false;
+    const pausing = pauseDownload('1').then(() => {
+      paused = true;
+    });
+    await tick();
+    expect(statuses()).toBe('paused');
+    expect(paused).toBe(false);
+
+    mockFS.settle?.(undefined); // the native side has stopped writing
+    await pausing;
+    expect(paused).toBe(true);
+    await cancelDownload('1');
+  });
+
+  it('stays paused while the progress events of the stopped transfer arrive', async () => {
+    useActiveDownloadsStore.getState().start({ baseId: '1', title: 'My Video', thumbnail: '' });
+    mockFS.downloadAsyncResult = undefined;
+    downloadVideo(opts).catch(() => {});
+    await tick();
+
+    await pauseDownload('1');
+    // Events emitted before the cancel reach the store after the pause did.
+    mockFS.progressCallback?.({ totalBytesWritten: 600, totalBytesExpectedToWrite: 1000 });
+    useActiveDownloadsStore.getState().setProgress('1', 0.6, 600, 1000);
+
+    expect(statuses()).toBe('paused');
+    await cancelDownload('1');
+  });
+
+  it('carries a resumed download on from the paused bytes to the end', async () => {
+    useActiveDownloadsStore.getState().start({ baseId: '1', title: 'My Video', thumbnail: '' });
+    mockFS.downloadAsyncResult = undefined;
+    mockFS.fileSize = 1000;
+    mockFS.lateWrite = 700;
+    downloadVideo(opts).catch(() => {});
+    await tick();
+    await pauseDownload('1');
+
+    const resuming = retryDownload('1');
+    await tick();
+    expect(statuses()).toBe('downloading');
+    expect(mockFS.lastResumeOffset).toBe('1700');
+    mockFS.fileSize = 4000;
+    mockFS.settle?.({ uri: FILE });
+
+    await expect(resuming).resolves.toBe(true);
+    expect(useActiveDownloadsStore.getState().tasks['1']).toBeUndefined();
+    const entry = useDownloadedStore.getState().entries.find((e) => e.videoId === '1_720p');
+    expect(entry?.size).toBe(4000);
+  });
+
+  it('leaves the task paused, with its bytes, when a resumed download is paused again', async () => {
+    erroredWithSource();
+    mockFS.fileSize = 1000;
+    mockFS.downloadAsyncResult = undefined;
+    const resuming = retryDownload('1');
+    await tick();
+    expect(statuses()).toBe('downloading');
+
+    await pauseDownload('1');
+
+    // The stopped transfer is the user's pause, not a resume that failed:
+    // nothing is restarted from zero and the partial file stays.
+    await expect(resuming).resolves.toBe(true);
+    expect(statuses()).toBe('paused');
+    expect(mockFS.fileSize).toBe(1000);
+    expect(deleteAsync).not.toHaveBeenCalled();
+    expect(createDownloadResumable).not.toHaveBeenCalled();
+    await cancelDownload('1');
+  });
+
+  it('does not start over when a resumed download is cancelled', async () => {
+    erroredWithSource();
+    mockFS.fileSize = 1000;
+    mockFS.downloadAsyncResult = undefined;
+    const resuming = retryDownload('1');
+    await tick();
+    expect(statuses()).toBe('downloading');
+
+    await cancelDownload('1');
+
+    await expect(resuming).resolves.toBe(false);
+    expect(useActiveDownloadsStore.getState().tasks['1']).toBeUndefined();
+    expect(useDownloadedStore.getState().entries).toHaveLength(0);
+    // Only the resumed transfer was ever built: no fresh download behind it.
+    expect(createDownloadResumable).not.toHaveBeenCalled();
+    expect(mockFS.lastResumeOffset).toBe('1000');
+  });
+
+  it('does not register a download whose task was removed while it ran', async () => {
+    useActiveDownloadsStore.getState().start({ baseId: '1', title: 'My Video', thumbnail: '' });
+    mockFS.downloadAsyncResult = undefined;
+    const pending = downloadVideo(opts);
+    const outcome = pending.catch((e: Error) => e.message);
+    await tick();
+
+    // What a cancel amounts to while the task is not in the store's table.
+    useActiveDownloadsStore.getState().remove('1');
+    mockFS.settle?.({ uri: FILE });
+
+    await expect(outcome).resolves.toBe('Download cancelled');
+    expect(useDownloadedStore.getState().entries).toHaveLength(0);
+    expect(deleteAsync).toHaveBeenCalledWith(FILE);
   });
 });
 

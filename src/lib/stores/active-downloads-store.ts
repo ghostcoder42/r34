@@ -133,7 +133,11 @@ export const useActiveDownloadsStore = create<ActiveDownloadsState>((set) => ({
           ...s.tasks,
           [baseId]: {
             ...t,
-            status: 'downloading',
+            // Progress is what turns a preparing task into a downloading one.
+            // Nothing else moves: the events still on their way right after a
+            // pause (or a cancel) used to put the row back to "downloading"
+            // for good, with no transfer left behind it.
+            status: t.status === 'preparing' ? 'downloading' : t.status,
             progress: indeterminate ? -1 : Math.min(1, Math.max(0, ratio)),
             totalBytesWritten: written,
             totalBytesExpected: expected,

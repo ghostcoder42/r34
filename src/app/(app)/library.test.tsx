@@ -1,6 +1,6 @@
 import { Dimensions } from 'react-native';
 
-import { cancelDownload, retryDownload } from '@/lib/download/download-video';
+import { cancelDownload, pauseDownload, retryDownload } from '@/lib/download/download-video';
 import { type ActiveDownload, useActiveDownloadsStore } from '@/lib/stores/active-downloads-store';
 import { useDownloadedStore } from '@/lib/stores/downloaded-store';
 import { useHistoryStore } from '@/lib/stores/history-store';
@@ -205,6 +205,8 @@ describe('Library screen — active download rows', () => {
   beforeEach(() => {
     (retryDownload as jest.Mock).mockReset();
     (retryDownload as jest.Mock).mockResolvedValue(true);
+    (pauseDownload as jest.Mock).mockReset();
+    (pauseDownload as jest.Mock).mockResolvedValue(undefined);
   });
 
   it('shows the title, the quality and the bytes so far', async () => {
@@ -261,6 +263,44 @@ describe('Library screen — active download rows', () => {
     expect(getByTestId('active-download-cancel')).toHaveTextContent('Cancel');
 
     retry.settle(true);
+  });
+
+  it('keeps a paused task on Resume and Delete when its stopped transfer reports progress', async () => {
+    useActiveDownloadsStore.setState({ tasks: { 7: task({ status: 'paused' }) } });
+    const { getByTestId, getByText, queryByTestId } = await render(<Library />);
+
+    // Progress events that were already on their way when the pause landed.
+    await act(async () => {
+      useActiveDownloadsStore.getState().setProgress('7', 0.6, 60 * MB, 100 * MB);
+    });
+
+    expect(getByText('Paused')).toBeTruthy();
+    expect(getByTestId('active-download-retry')).toBeEnabled();
+    expect(getByTestId('active-download-meta')).toHaveTextContent('720p · 60.0 MB / 100.0 MB');
+    expect(queryByTestId('active-download-pause')).toBeNull();
+  });
+
+  it('keeps the row waiting until the pause has taken', async () => {
+    const pausing = deferred<void>();
+    (pauseDownload as jest.Mock).mockImplementation((baseId: string) => {
+      useActiveDownloadsStore.getState().setStatus(baseId, 'paused');
+      return pausing.promise;
+    });
+    useActiveDownloadsStore.setState({ tasks: { 7: task() } });
+    const { getByTestId } = await render(<Library />);
+
+    // Not awaited yet: the press is the pause, and the pause is still running.
+    const press = fireEvent.press(getByTestId('active-download-pause'));
+    // A plain wait: the press still owns the act scope.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // The transfer may still be writing: nothing can be resumed or removed yet.
+    expect(getByTestId('active-download-retry')).toBeDisabled();
+    expect(getByTestId('active-download-delete')).toBeDisabled();
+
+    pausing.settle();
+    await press;
+    await waitFor(() => expect(getByTestId('active-download-retry')).toBeEnabled());
   });
 
   it('keeps a failed task waiting until its retry has taken', async () => {
