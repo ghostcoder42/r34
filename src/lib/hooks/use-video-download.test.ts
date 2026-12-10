@@ -4,13 +4,20 @@ import { saveDownloadMetadata } from '@/lib/download';
 
 import { useVideoDownload } from './use-video-download';
 
+const WRITTEN = 'file:///documents/downloads/test.mp4';
+
 jest.mock('expo-file-system/legacy', () => ({
   documentDirectory: 'file:///documents/',
-  getInfoAsync: jest.fn().mockResolvedValue({ exists: false }),
+  // The file a transfer wrote is there, with its bytes; no folder or older file is.
+  getInfoAsync: jest
+    .fn()
+    .mockImplementation((uri: string) =>
+      Promise.resolve(uri === WRITTEN ? { exists: true, size: 1024 } : { exists: false })
+    ),
   makeDirectoryAsync: jest.fn().mockResolvedValue(undefined),
   createDownloadResumable: jest.fn().mockReturnValue({
     downloadAsync: jest.fn().mockResolvedValue({
-      uri: 'file:///documents/downloads/test.mp4',
+      uri: WRITTEN,
     }),
   }),
 }));

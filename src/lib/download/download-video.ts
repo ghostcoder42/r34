@@ -113,6 +113,23 @@ async function finalizeDownload(
 
   const fileInfo = await FileSystem.getInfoAsync(result.uri);
   const size = (fileInfo as FileSystem.FileInfo & { size: number }).size || 0;
+  // The native side writes whatever body comes back and resolves for any
+  // status: an expired link (403 or 404 with nothing in it) or an error page
+  // used to end up registered as the downloaded video. Keep only a real answer.
+  const status = result.status;
+  const answered = status === undefined || status === 200 || status === 206;
+  if (!answered || size === 0) {
+    try {
+      await FileSystem.deleteAsync(result.uri, { idempotent: true });
+    } catch {
+      // ignore
+    }
+    throw new Error(
+      answered
+        ? 'Download failed: the file is empty'
+        : `Download failed: the server answered ${status}`
+    );
+  }
   const quality = videoId.split('_').pop() || 'unknown';
 
   const metadata: DownloadMetadata = {
@@ -367,20 +384,10 @@ export async function retryDownload(baseId: string): Promise<boolean> {
   }
 }
 
-/**
- * Resolves what a failed task should download: the stored direct URL when we
- * have one (it can outlive the video page), otherwise re-scrape the detail
- * page via the stored slug. Returns the composite videoId to save under.
- */
-async function resolveRetrySource(
-  task: Pick<ActiveDownload, 'baseId' | 'slug' | 'quality' | 'videoUrl' | 'videoId'>
+/** The task's quality off the video's page: what the page offers in that quality, else 720p, else anything. */
+async function sourceFromPage(
+  task: Pick<ActiveDownload, 'baseId' | 'quality'> & { slug: string }
 ): Promise<{ videoUrl: string; videoId: string }> {
-  if (task.videoUrl && task.videoId) {
-    return { videoUrl: task.videoUrl, videoId: task.videoId };
-  }
-  if (!task.slug) {
-    throw new Error('No source info to retry this download');
-  }
   const detail = await r34Client.getVideoDetail(buildVideoUrl(task.baseId, task.slug));
   const format =
     detail.formats.find((f) => f.quality === task.quality) ??
@@ -390,6 +397,32 @@ async function resolveRetrySource(
     throw new Error('No downloadable format');
   }
   return { videoUrl: format.url, videoId: `${task.baseId}_${format.quality}` };
+}
+
+/**
+ * Resolves what a failed task should download. The direct link is signed and
+ * expires, so when the video's page is known the link is taken fresh from
+ * there; the stored one is only the fallback (the device is offline, the page
+ * is gone). Returns the composite videoId to save under.
+ */
+async function resolveRetrySource(
+  task: Pick<ActiveDownload, 'baseId' | 'slug' | 'quality' | 'videoUrl' | 'videoId'>
+): Promise<{ videoUrl: string; videoId: string }> {
+  if (task.slug) {
+    try {
+      return await sourceFromPage({
+        baseId: task.baseId,
+        slug: task.slug,
+        quality: task.quality,
+      });
+    } catch (error) {
+      if (!task.videoUrl || !task.videoId) throw error;
+    }
+  }
+  if (task.videoUrl && task.videoId) {
+    return { videoUrl: task.videoUrl, videoId: task.videoId };
+  }
+  throw new Error('No source info to retry this download');
 }
 
 /**

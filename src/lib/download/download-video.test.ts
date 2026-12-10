@@ -94,6 +94,11 @@ jest.mock('@/lib/download', () => ({
   saveDownloadMetadata: jest.fn().mockResolvedValue(undefined),
 }));
 
+// A retry takes a fresh link from the video's page; the page itself is not fetched here.
+jest.mock('@/api/common/r34', () => ({
+  r34Client: { getVideoDetail: jest.fn() },
+}));
+
 // In-memory MMKV stand-in (active-downloads-store persists failures through it,
 // and getDownloadPath reads the raw MMKV storage).
 jest.mock('@/lib/storage', () => {
@@ -497,5 +502,160 @@ describe('interrupted downloads (app killed mid-transfer)', () => {
     expect(entry).toBeTruthy();
     // The page the task started with is still what the finished download keeps.
     expect(entry?.detail).toEqual(KEPT_PAGE);
+  });
+});
+
+describe('what a finished transfer may be registered as', () => {
+  const FILE = 'file:///doc/videos/1_720p.mp4';
+  const { getInfoAsync, deleteAsync, createDownloadResumable } =
+    jest.requireMock('expo-file-system/legacy');
+  const { getVideoDetail } = jest.requireMock('@/api/common/r34').r34Client;
+  const STORED = 'https://example.com/stored.mp4';
+  const FRESH = 'https://example.com/fresh.mp4';
+  const page = (url: string) => ({ formats: [{ quality: '720p', url }] });
+  /** What is on disk while a test runs — the default mock always says 100 bytes. */
+  let onDisk = 100;
+
+  /** A failed task that knows both a stored link and the video's page. */
+  const failedWithBoth = () => {
+    useActiveDownloadsStore.getState().start({
+      baseId: '1',
+      title: 'My Video',
+      thumbnail: '',
+      slug: 'my-video',
+    });
+    useActiveDownloadsStore
+      .getState()
+      .setSource('1', { videoUrl: STORED, videoId: '1_720p', quality: '720p' });
+    useActiveDownloadsStore.getState().fail('1', 'Download failed: the server answered 403');
+  };
+
+  beforeEach(() => {
+    onDisk = 100;
+    getInfoAsync.mockImplementation(() => Promise.resolve({ exists: onDisk > 0, size: onDisk }));
+    getVideoDetail.mockReset();
+  });
+
+  afterEach(() => {
+    getInfoAsync.mockImplementation(() => Promise.resolve({ exists: true, size: 100 }));
+    useActiveDownloadsStore.setState({ tasks: {} });
+  });
+
+  const activeTask = () => useActiveDownloadsStore.getState().tasks['1'];
+
+  it('does not register what an expired link brings back', async () => {
+    useActiveDownloadsStore.getState().start({ baseId: '1', title: 'My Video', thumbnail: '' });
+    mockFS.downloadAsyncResult = { uri: FILE, status: 403 } as { uri: string };
+    onDisk = 0;
+
+    await expect(downloadVideo(opts)).rejects.toThrow('Download failed: the server answered 403');
+
+    expect(activeTask()).toMatchObject({
+      status: 'error',
+      error: 'Download failed: the server answered 403',
+    });
+    expect(useDownloadedStore.getState().entries).toHaveLength(0);
+    expect(deleteAsync).toHaveBeenCalledWith(FILE, { idempotent: true });
+  });
+
+  it('does not register an error page that was saved as the video', async () => {
+    useActiveDownloadsStore.getState().start({ baseId: '1', title: 'My Video', thumbnail: '' });
+    mockFS.downloadAsyncResult = { uri: FILE, status: 404 } as { uri: string };
+    onDisk = 312; // the body is there, it just is not a video
+
+    await expect(downloadVideo(opts)).rejects.toThrow('Download failed: the server answered 404');
+
+    expect(useDownloadedStore.getState().entries).toHaveLength(0);
+    expect(deleteAsync).toHaveBeenCalledWith(FILE, { idempotent: true });
+  });
+
+  it('does not register an empty file', async () => {
+    useActiveDownloadsStore.getState().start({ baseId: '1', title: 'My Video', thumbnail: '' });
+    mockFS.downloadAsyncResult = { uri: FILE, status: 200 } as { uri: string };
+    onDisk = 0;
+
+    await expect(downloadVideo(opts)).rejects.toThrow('Download failed: the file is empty');
+
+    expect(useDownloadedStore.getState().entries).toHaveLength(0);
+  });
+
+  /** A transfer that writes `bytes` and ends with the given answer. */
+  const transfer = (status: number, bytes = 100) => {
+    createDownloadResumable.mockImplementationOnce(() => {
+      onDisk = bytes;
+      return {
+        downloadAsync: jest.fn().mockResolvedValue({ uri: FILE, status }),
+        pauseAsync: jest.fn(),
+        cancelAsync: jest.fn(),
+      };
+    });
+  };
+
+  it('registers a partial-content answer, which is what a resumed download ends with', async () => {
+    useActiveDownloadsStore.getState().start({ baseId: '1', title: 'My Video', thumbnail: '' });
+    onDisk = 0;
+    transfer(206);
+
+    await expect(downloadVideo(opts)).resolves.toMatchObject({ uri: FILE, size: 100 });
+
+    expect(useDownloadedStore.getState().entries).toHaveLength(1);
+    expect(deleteAsync).not.toHaveBeenCalled();
+  });
+
+  it('retries a dead link with a fresh one taken from the video page', async () => {
+    failedWithBoth();
+    getVideoDetail.mockResolvedValue(page(FRESH));
+    // Resuming from the stored link is what the dead link answers; only the
+    // fresh download that follows gets the video.
+    mockFS.downloadAsyncResult = { uri: FILE, status: 403 } as { uri: string };
+    onDisk = 0;
+    transfer(200);
+
+    await expect(retryDownload('1')).resolves.toBe(true);
+
+    expect(getVideoDetail).toHaveBeenCalledWith('https://rule34video.com/video/1/my-video/');
+    expect(createDownloadResumable).toHaveBeenCalledWith(
+      FRESH,
+      FILE,
+      expect.anything(),
+      expect.anything()
+    );
+    expect(useDownloadedStore.getState().entries[0]).toMatchObject({
+      videoId: '1_720p',
+      size: 100,
+    });
+  });
+
+  it('falls back to the stored link when the page cannot be fetched', async () => {
+    failedWithBoth();
+    getVideoDetail.mockRejectedValue(new Error('offline'));
+    onDisk = 0; // nothing to resume: this is the fresh download itself
+    transfer(200);
+
+    await expect(retryDownload('1')).resolves.toBe(true);
+
+    expect(createDownloadResumable).toHaveBeenCalledWith(
+      STORED,
+      FILE,
+      expect.anything(),
+      expect.anything()
+    );
+    expect(useDownloadedStore.getState().entries).toHaveLength(1);
+  });
+
+  it('stays failed with the page’s error when there is no stored link either', async () => {
+    useActiveDownloadsStore.getState().start({
+      baseId: '1',
+      title: 'My Video',
+      thumbnail: '',
+      slug: 'my-video',
+    });
+    useActiveDownloadsStore.getState().fail('1', 'network down');
+    getVideoDetail.mockRejectedValue(new Error('offline'));
+    onDisk = 0;
+
+    await expect(retryDownload('1')).resolves.toBe(false);
+
+    expect(activeTask()).toMatchObject({ status: 'error', error: 'offline' });
   });
 });
