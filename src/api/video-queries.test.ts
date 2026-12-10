@@ -19,7 +19,7 @@ jest.mock('@/lib/r34/scraper', () => {
   };
 });
 
-type Page = { data: { id: string }[]; nextCursor?: number };
+type Page = { data: { id: string }[]; nextCursor?: number; total?: number };
 
 const getFetchPage = () =>
   (jest.requireMock('@/lib/r34/scraper') as { fetchPage: jest.Mock }).fetchPage;
@@ -160,6 +160,7 @@ describe('video-queries', () => {
       expect(result).toEqual({
         data: expect.arrayContaining([expect.objectContaining({ id: '4757891' })]),
         nextCursor: 2,
+        total: 459,
       });
     });
 
@@ -174,6 +175,17 @@ describe('video-queries', () => {
       );
       expect(result.data.length).toBeGreaterThan(0);
       expect(result.nextCursor).toBeUndefined();
+    });
+
+    it('brings the count the site gives the whole list', async () => {
+      const fetchPage = getFetchPage();
+      fetchPage.mockResolvedValueOnce(loadFixture('site-list.html'));
+
+      const result = await fetcher({ modelSlug: 'jackerman' }, { pageParam: 1 });
+
+      // 23 of them are on the page; the heading says how many there are.
+      expect(result.data.length).toBeLessThan(result.total as number);
+      expect(result.total).toBe(459);
     });
   });
 

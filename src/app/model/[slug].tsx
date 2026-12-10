@@ -43,6 +43,10 @@ export default function ModelPage(): React.ReactElement {
     return flattenUniquePages(data?.pages, (item) => item.id);
   }, [data]);
 
+  // The site's count for the whole list, which it repeats on every page; what
+  // has been loaded so far is only the fallback for a page without it.
+  const videoCount = data?.pages[0]?.total ?? videos.length;
+
   // Keep loaded videos on fetch errors; toast says what went wrong.
   useFetchErrorToast(isError, error, videos.length > 0);
 
@@ -56,11 +60,11 @@ export default function ModelPage(): React.ReactElement {
       <View className="border-b border-neutral-200 bg-white px-4 py-6 dark:border-neutral-800 dark:bg-neutral-900">
         <Text className="text-2xl font-bold text-neutral-900 dark:text-white">{displayName}</Text>
         <Text className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-          {videos.length} videos
+          {videoCount} videos
         </Text>
       </View>
     ),
-    [displayName, videos.length]
+    [displayName, videoCount]
   );
 
   if (isError && videos.length === 0) {

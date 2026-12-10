@@ -178,6 +178,17 @@ export function hasNextListPage(html: string): boolean {
 }
 
 /**
+ * How many videos a list has in all: the count the site puts in the list's
+ * heading, `(412)`. It is the site's answer for the very request that brought
+ * the page — the filters included — and it is repeated on every page.
+ * Undefined where the page carries no such heading.
+ */
+export function parseListTotal(html: string): number | undefined {
+  const match = html.match(/<span class="total_results">\((\d+)\)<\/span>/);
+  return match ? Number(match[1]) : undefined;
+}
+
+/**
  * One "uploaded videos" page of a member profile.
  */
 export type MemberVideoPage = {

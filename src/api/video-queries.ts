@@ -4,6 +4,7 @@ import {
   buildVideoUrl,
   fetchPage,
   hasNextListPage,
+  parseListTotal,
   parseMemberVideoList,
   parseVideoDetail,
   parseVideoList,
@@ -77,7 +78,9 @@ export const useVideoDetail = createQuery<VideoDetail, { id: string; slug: strin
 });
 
 export const useModelVideos = createInfiniteQuery<
-  { data: VideoListItem[]; nextCursor?: number },
+  // `total` is the site's count for the whole list (see parseListTotal), so the
+  // header need not show how much of it happens to be loaded.
+  { data: VideoListItem[]; nextCursor?: number; total?: number },
   { modelSlug: string },
   Error
 >({
@@ -94,6 +97,7 @@ export const useModelVideos = createInfiniteQuery<
     return {
       data: videos,
       nextCursor: hasNextListPage(html) ? page + 1 : undefined,
+      total: parseListTotal(html),
     };
   },
   getNextPageParam: (lastPage) => lastPage.nextCursor,

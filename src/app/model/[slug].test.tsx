@@ -72,6 +72,8 @@ jest.mock('expo-image', () => ({ Image: 'Image' }));
 import { useLocalSearchParams } from 'expo-router';
 import { Share } from 'react-native';
 
+import { useModelVideos } from '@/api/video-queries';
+
 import { SHARE_COPY_LINK, SHARE_TO_APPS } from '@/lib/hooks/use-video-share';
 import { useFollowingStore } from '@/lib/stores/following-store';
 import { cleanup, fireEvent, render, screen, waitFor } from '@/lib/test-utils';
@@ -179,5 +181,38 @@ describe('Model screen — title', () => {
 
     expect(mockScreen.options?.title).toBe('some artist');
     expect(screen.getByText('some artist')).toBeTruthy();
+  });
+});
+
+describe('Model screen — video count', () => {
+  const tile = (id: string) => ({ id, slug: `slug-${id}`, title: `Video ${id}`, thumbnail: '' });
+  const loaded = (pages: { data: ReturnType<typeof tile>[]; total?: number }[]) => {
+    (useModelVideos as unknown as jest.Mock).mockReturnValue({
+      data: { pages, pageParams: pages.map((_, index) => index + 1) },
+      isPending: false,
+      isError: false,
+      error: null,
+      fetchNextPage: jest.fn(),
+      hasNextPage: true,
+      isFetchingNextPage: false,
+      refetch: jest.fn(),
+      isRefetching: false,
+    });
+  };
+
+  it("shows the site's count for the whole list, not how much of it is loaded", async () => {
+    loaded([{ data: [tile('1'), tile('2')], total: 412 }, { data: [tile('3'), tile('4')] }]);
+
+    await renderWithParams({ slug: 'some-artist' });
+
+    expect(screen.getByText('412 videos')).toBeTruthy();
+  });
+
+  it('counts what is loaded when the page carries no total', async () => {
+    loaded([{ data: [tile('1'), tile('2')] }]);
+
+    await renderWithParams({ slug: 'some-artist' });
+
+    expect(screen.getByText('2 videos')).toBeTruthy();
   });
 });
