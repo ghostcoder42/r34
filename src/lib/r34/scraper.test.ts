@@ -10,6 +10,7 @@ import {
   fetchFilterCandidates,
   fetchPage,
   hasNextListPage,
+  parseListTotal,
   parseMemberVideoList,
   parseVideoDetail,
   parseVideoList,
@@ -200,6 +201,21 @@ describe('scraper', () => {
         false
       );
       expect(hasNextListPage('<a href="?from_videos=2" rel="next">Next ›</a>')).toBe(true);
+    });
+  });
+
+  describe('parseListTotal', () => {
+    it('reads the count in the list heading', () => {
+      expect(parseListTotal(loadFixture('site-list.html'))).toBe(459);
+      expect(parseListTotal(loadFixture('site-list-single.html'))).toBe(15);
+      expect(parseListTotal(loadFixture('site-list-empty.html'))).toBe(0);
+    });
+
+    it('is undefined where the page has no such heading', () => {
+      expect(
+        parseListTotal('<h1 class="title"><span>someone</span>\'s Videos</h1>')
+      ).toBeUndefined();
+      expect(parseListTotal('')).toBeUndefined();
     });
   });
 
