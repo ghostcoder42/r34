@@ -1,7 +1,7 @@
 jest.mock('@/lib/download', () => ({
   clearAllDownloads: jest.fn(),
   deleteDownload: jest.fn(),
-  getAllDownloads: jest.fn(),
+  pruneDanglingDownloads: jest.fn(),
   reconcileDownloads: jest.fn().mockResolvedValue(0),
   saveDownloadDetail: jest.fn(),
 }));
@@ -10,7 +10,8 @@ import type { DownloadDetail, DownloadMetadata } from '@/lib/download';
 import {
   clearAllDownloads,
   deleteDownload,
-  getAllDownloads,
+  pruneDanglingDownloads,
+  reconcileDownloads,
   saveDownloadDetail,
 } from '@/lib/download';
 
@@ -50,10 +51,18 @@ describe('baseIdOf', () => {
 });
 
 describe('useDownloadedStore', () => {
-  it('hydrates entries and base ids from getAllDownloads', async () => {
-    (getAllDownloads as jest.Mock).mockResolvedValue([makeMeta('1_720p'), makeMeta('2_1080p')]);
+  it('hydrates entries and base ids from the records whose file is there', async () => {
+    (pruneDanglingDownloads as jest.Mock).mockResolvedValue([
+      makeMeta('1_720p'),
+      makeMeta('2_1080p'),
+    ]);
 
     await useDownloadedStore.getState().hydrate();
+
+    // Read once the orphan cleanup is over.
+    expect((reconcileDownloads as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+      (pruneDanglingDownloads as jest.Mock).mock.invocationCallOrder[0]
+    );
 
     const state = useDownloadedStore.getState();
     expect(state.downloadedBaseIds).toEqual(new Set(['1', '2']));

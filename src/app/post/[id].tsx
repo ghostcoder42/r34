@@ -37,15 +37,18 @@ type VideoBarProps = {
 
 /** Quality pills + download action (the strip under the pinned player). */
 function VideoActionBar({ data, player }: VideoBarProps): React.ReactElement {
-  const { selectedQuality, selectFormat, download } = player;
+  const { selectedQuality, selectFormat, download, streamsInsteadOfDownload } = player;
   const { isDownloading, downloadProgress, isDownloaded, handleDownload, error } = download;
+  // A download whose file would not play is no download to show: the video
+  // streams, and the button offers to download it again.
+  const hasDownload = isDownloaded && !streamsInsteadOfDownload;
 
   return (
     <View className="border-b border-neutral-200 bg-white px-4 py-3 dark:border-neutral-800 dark:bg-neutral-900">
       <View className="flex-row flex-wrap items-start justify-between gap-y-3">
         <View className="min-w-[50%] flex-1 gap-2">
           <Text className="text-xs font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-            {isDownloaded ? 'Offline Ready' : 'Stream Ready'}
+            {hasDownload ? 'Offline Ready' : 'Stream Ready'}
           </Text>
           {data.formats && data.formats.length > 0 && (
             <View className="flex-row flex-wrap gap-2">
@@ -64,7 +67,7 @@ function VideoActionBar({ data, player }: VideoBarProps): React.ReactElement {
         </View>
 
         <View className="self-start">
-          {isDownloaded ? (
+          {hasDownload ? (
             <View className="flex-row items-center rounded-full bg-green-100 px-3 py-1.5 dark:bg-green-900/30">
               <Text className="text-xs font-semibold text-green-700 dark:text-green-400">
                 DOWNLOADED
@@ -194,6 +197,18 @@ export default function Post(): React.ReactElement | null {
 
   // Playback: source selection, native player, autoplay lifecycle, fullscreen.
   const player = usePostPlayer(data);
+
+  // A download that would not play gives way to the site's stream. Worth
+  // saying: the library still lists the video as downloaded.
+  React.useEffect(() => {
+    if (!player.streamsInsteadOfDownload) return;
+    showMessage({
+      message: t('post.download_unplayable'),
+      type: 'warning',
+      position: 'center',
+      duration: 2500,
+    });
+  }, [player.streamsInsteadOfDownload, t]);
 
   const navigation = useNavigation();
   React.useEffect(() => {
