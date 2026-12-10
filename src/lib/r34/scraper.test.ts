@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { useOrientationStore } from '@/lib/stores/orientation-store';
+import { DEFAULT_LIST_FILTERS } from '@/lib/r34/list-filters';
+import { useListFilterStore } from '@/lib/stores/list-filter-store';
 import {
   buildListUrl,
   buildModelUrl,
   buildVideoUrl,
+  fetchFilterCandidates,
   fetchPage,
   hasNextListPage,
   parseMemberVideoList,
@@ -377,6 +379,11 @@ describe('scraper', () => {
   });
 
   describe('buildListUrl', () => {
+    // The filters are read when an address is built; leave them as they were.
+    afterEach(() => {
+      useListFilterStore.setState({ filters: DEFAULT_LIST_FILTERS });
+    });
+
     it('builds default URL', () => {
       expect(buildListUrl({})).toBe('https://rule34video.com/');
     });
@@ -432,26 +439,51 @@ describe('scraper', () => {
       );
     });
 
-    it('appends the multi-select orientation as ?flag1= on every list URL', () => {
-      useOrientationStore.setState({ selectedIds: ['192', '1821'] });
-      try {
-        expect(buildListUrl({ page: 1 })).toBe('https://rule34video.com/?flag1=192,1821');
-        expect(buildListUrl({ page: 2 })).toBe(
-          'https://rule34video.com/latest-updates/2/?flag1=192,1821'
-        );
-        expect(buildListUrl({ tags: '12345', page: 1 })).toBe(
-          'https://rule34video.com/tags/12345/1/?flag1=192,1821'
-        );
-        expect(buildListUrl({ search: 'zone' })).toBe(
-          'https://rule34video.com/search/zone/?flag1=192,1821'
-        );
-        // A URL that already carries a query takes "&".
-        expect(buildListUrl({ member: '233918', page: 2 })).toBe(
-          'https://rule34video.com/members/233918/?from_videos=2&flag1=192,1821'
-        );
-      } finally {
-        useOrientationStore.setState({ selectedIds: [] });
-      }
+    it('appends the content filters as a query on every list URL', () => {
+      useListFilterStore.setState({
+        filters: {
+          ...DEFAULT_LIST_FILTERS,
+          types: ['192'],
+          sources: ['1821'],
+          quality: '2',
+          duration: '60-300',
+          date: '3',
+          uploader: '1',
+          sort: 'rating',
+          categories: [{ id: '199', name: '3D' }],
+          blockedCategories: [{ id: '214', name: '2D' }],
+          blockedTags: [{ id: '23', name: 'sound' }],
+          blockedArtists: [{ id: '204', name: 'someone' }],
+        },
+      });
+      const query =
+        'flag1=192,1821&is_hd=2&duration_from=60&duration_to=300&post_date_from=3&flag2=1' +
+        '&sort_by=rating&category_ids=199&temp_skip_items=cat:214,tag:23,model:204';
+
+      expect(buildListUrl({ page: 1 })).toBe(`https://rule34video.com/?${query}`);
+      expect(buildListUrl({ page: 2 })).toBe(`https://rule34video.com/latest-updates/2/?${query}`);
+      expect(buildListUrl({ tags: '12345', page: 1 })).toBe(
+        `https://rule34video.com/tags/12345/1/?${query}`
+      );
+      expect(buildListUrl({ model: 'jackerman', page: 2 })).toBe(
+        `https://rule34video.com/models/jackerman/2/?${query}`
+      );
+      expect(buildListUrl({ search: 'zone' })).toBe(
+        `https://rule34video.com/search/zone/?${query}`
+      );
+    });
+
+    it("leaves a member's own page unfiltered, whatever the filters", () => {
+      // The site offers no filters on a profile and ignores the type groups
+      // there, so a profile always shows everything that member uploaded.
+      useListFilterStore.setState({
+        filters: { ...DEFAULT_LIST_FILTERS, types: ['192'], sort: 'rating' },
+      });
+
+      expect(buildListUrl({ member: '233918' })).toBe('https://rule34video.com/members/233918/');
+      expect(buildListUrl({ member: '233918', page: 2 })).toBe(
+        'https://rule34video.com/members/233918/?from_videos=2'
+      );
     });
   });
 
@@ -523,6 +555,80 @@ describe('scraper', () => {
         status: 403,
         detail: 'Access denied.',
       });
+    });
+  });
+
+  describe('fetchFilterCandidates', () => {
+    const realFetch = globalThis.fetch;
+    const reply = (payload: unknown) => {
+      const fetchMock = jest.fn(async (_url: string) => ({
+        ok: true,
+        text: async () => JSON.stringify(payload),
+      }));
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      return fetchMock;
+    };
+    afterEach(() => {
+      globalThis.fetch = realFetch;
+    });
+
+    it('calls each lookup at the address the site does', async () => {
+      const fetchMock = reply({ items: [] });
+
+      await fetchFilterCandidates('tags', ' blend ');
+      await fetchFilterCandidates('artists', 'jack & co');
+      await fetchFilterCandidates('categories');
+
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        'https://rule34video.com/tags_json.php?q=blend&id=true',
+        'https://rule34video.com/models_json.php?q=jack+%26+co',
+        'https://rule34video.com/categories_json.php',
+      ]);
+    });
+
+    it('asks for no term by leaving `q` out entirely', async () => {
+      // Live-verified: an empty `?q=` gets an empty reply from the site, and
+      // only a request without it gets the most used tags and artists.
+      const fetchMock = reply({ items: [] });
+
+      await fetchFilterCandidates('tags');
+      await fetchFilterCandidates('artists', '  ');
+      await fetchFilterCandidates('categories', '');
+
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        'https://rule34video.com/tags_json.php?id=true',
+        'https://rule34video.com/models_json.php',
+        'https://rule34video.com/categories_json.php',
+      ]);
+    });
+
+    it('keeps what the filters can use: a numeric id, a name and the video count', async () => {
+      // The shape the site answers with, totals as strings or numbers.
+      reply({
+        total_count: 5,
+        items: [
+          { id: '199', title: '3D', total: '173759', dir: '3d' },
+          { id: 92, title: 'MMD', total: 23947, dir: 'mmd' },
+          { id: 'futanari', title: 'futanari', total: '48363' }, // a tag without id=true
+          { id: '15', title: '   ' },
+          { title: 'no id' },
+          null,
+        ],
+        pagination: { more: 0 },
+      });
+
+      await expect(fetchFilterCandidates('categories')).resolves.toEqual([
+        { id: '199', title: '3D', total: 173759 },
+        { id: '92', title: 'MMD', total: 23947 },
+      ]);
+    });
+
+    it('comes back empty for a reply that is not a list', async () => {
+      reply({ error: 'nope' });
+      await expect(fetchFilterCandidates('tags', 'x')).resolves.toEqual([]);
+
+      reply([]);
+      await expect(fetchFilterCandidates('tags', 'x')).resolves.toEqual([]);
     });
   });
 });

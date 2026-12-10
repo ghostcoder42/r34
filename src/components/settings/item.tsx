@@ -9,14 +9,16 @@ type ItemProps = {
   value?: string;
   onPress?: () => void;
   icon?: React.ReactNode;
+  testID?: string;
 };
 
-export const Item = ({ text, value, icon, onPress }: ItemProps) => {
+export const Item = ({ text, value, icon, onPress, testID }: ItemProps) => {
   const isPressable = onPress !== undefined;
   return (
     <Pressable
       onPress={onPress}
       pointerEvents={isPressable ? 'auto' : 'none'}
+      testID={testID}
       className="flex-1 flex-row items-center justify-between px-4 py-2"
     >
       <View className="flex-row items-center">

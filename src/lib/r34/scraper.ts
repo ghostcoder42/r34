@@ -5,7 +5,8 @@ import {
   classifyTransportError,
   httpErrorDetail,
 } from '@/lib/r34/fetch-error';
-import { getOrientationFlag1 } from '@/lib/stores/orientation-store';
+import { listFilterQuery } from '@/lib/r34/list-filters';
+import { useListFilterStore } from '@/lib/stores/list-filter-store';
 import type { VideoDetail, VideoFormat, VideoListItem } from './types';
 
 const BASE_URL = 'https://rule34video.com';
@@ -454,19 +455,24 @@ export function buildListUrl(params: {
     url = `${BASE_URL}/latest-updates/${page}/`;
   }
 
-  // Apply the user's orientation selection. The site's `?flag1=` param accepts
-  // a comma-joined list and produces the exact same multi-select result as its
-  // own category_group_id cookie — but as a URL param it isn't stripped by the
-  // platform networking layer (a manual Cookie header is). This is the single
-  // place orientation enters the request, so every list is filtered.
-  return appendOrientation(url);
+  // A member's own page is left as it is. The site offers no filters there
+  // and ignores the type groups on it, so a profile always shows everything
+  // that member uploaded.
+  if (member) return url;
+
+  // Apply the user's filters. The site takes its own filter panel as query
+  // params (a `?flag1=` list gives the exact same multi-select result as its
+  // category_group_id cookie, and as a URL param it isn't stripped by the
+  // platform networking layer — a manual Cookie header is). This is the single
+  // place the filters enter a request, so every other list is filtered.
+  return appendFilters(url);
 }
 
-/** Appends `?flag1=<ids>` when the user has selected any orientation. */
-function appendOrientation(url: string): string {
-  const flag1 = getOrientationFlag1();
-  if (!flag1) return url;
-  return `${url}${url.includes('?') ? '&' : '?'}flag1=${flag1}`;
+/** Appends the settings' filters as a query string, when any is set. */
+function appendFilters(url: string): string {
+  const query = listFilterQuery(useListFilterStore.getState().filters);
+  if (!query) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}${query}`;
 }
 
 export function buildVideoUrl(id: string, slug: string): string {
@@ -476,4 +482,49 @@ export function buildVideoUrl(id: string, slug: string): string {
 /** An artist's page on the site, without the list's paging or orientation. */
 export function buildModelUrl(slug: string): string {
   return `${BASE_URL}/models/${slug}/`;
+}
+
+/** A category, tag or artist as the site's filter lookups (`*_json.php`) list it. */
+export type FilterCandidate = { id: string; title: string; total: number };
+
+export type FilterCandidateKind = 'categories' | 'tags' | 'artists';
+
+/** Where the site answers each lookup — its artists are "models". */
+const FILTER_LOOKUPS: Record<FilterCandidateKind, string> = {
+  categories: '/categories_json.php',
+  tags: '/tags_json.php',
+  artists: '/models_json.php',
+};
+
+/**
+ * The site's own lookups for its filter panel. Asked without a term, each
+ * answers with the 30 most used; with one, with up to 30 whose name contains
+ * it. `id=true` is what makes tags come with numeric ids — the form
+ * `temp_skip_items` and `tag_ids` take (without it the id is a slug).
+ */
+export async function fetchFilterCandidates(
+  kind: FilterCandidateKind,
+  term = ''
+): Promise<FilterCandidate[]> {
+  const query = new URLSearchParams();
+  // No term means no `q` at all: the site answers an empty `?q=` with nothing.
+  if (term.trim()) query.set('q', term.trim());
+  if (kind === 'tags') query.set('id', 'true');
+  const params = query.toString();
+  const html = await fetchPage(`${BASE_URL}${FILTER_LOOKUPS[kind]}${params ? `?${params}` : ''}`);
+  return parseFilterCandidates(JSON.parse(html));
+}
+
+/** Keeps what the filter settings can use: a numeric id and a name. */
+function parseFilterCandidates(json: unknown): FilterCandidate[] {
+  const items = (json as { items?: unknown } | null)?.items;
+  if (!Array.isArray(items)) return [];
+  const candidates: FilterCandidate[] = [];
+  for (const entry of items) {
+    const { id, title, total } = (entry ?? {}) as Record<string, unknown>;
+    const numericId = String(id ?? '');
+    if (!/^\d+$/.test(numericId) || typeof title !== 'string' || !title.trim()) continue;
+    candidates.push({ id: numericId, title: title.trim(), total: Number(total) || 0 });
+  }
+  return candidates;
 }
