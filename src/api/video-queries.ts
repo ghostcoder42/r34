@@ -1,3 +1,4 @@
+import { rememberVideoDetail } from '@/lib/r34/detail-cache';
 import {
   buildListUrl,
   buildVideoUrl,
@@ -63,7 +64,11 @@ export const useVideoDetail = createQuery<VideoDetail, { id: string; slug: strin
   fetcher: async (variables) => {
     const url = buildVideoUrl(variables.id, variables.slug);
     const html = await fetchPage(url);
-    return parseVideoDetail(html, variables.id, variables.slug);
+    const detail = parseVideoDetail(html, variables.id, variables.slug);
+    // For when this page is gone later: it is the only place the stream
+    // addresses are published (see detail-cache).
+    rememberVideoDetail(detail);
+    return detail;
   },
   // The fetcher already times out after 12s; with the default 3 retries a
   // dead network keeps the post screen spinning for ~48s+ before the error
