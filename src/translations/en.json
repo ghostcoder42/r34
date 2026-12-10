@@ -130,6 +130,7 @@
     "video_removed": "This video has been removed from the site",
     "video_removed_saved": "This video's page was removed from the site — playing from its saved page",
     "site_unreachable": "Couldn't reach the site — check your connection",
+    "stream_failed": "Couldn't play this video",
     "load_failed_title": "Something went wrong",
     "load_error": "We couldn't load this video. Please try again later."
   },

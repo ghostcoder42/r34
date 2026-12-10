@@ -130,6 +130,7 @@
     "video_removed": "当前视频已被网站删除",
     "video_removed_saved": "视频页面已被网站删除，正在按上次保存的信息播放",
     "site_unreachable": "无法访问网站，请检查网络",
+    "stream_failed": "视频无法播放",
     "load_failed_title": "出现问题",
     "load_error": "无法加载此视频，请稍后重试。"
   },

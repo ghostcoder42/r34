@@ -448,6 +448,18 @@ export default function Post(): React.ReactElement | null {
             title={data.title}
             style={PLAYER_FILL}
           />
+          {/* The stream may be gone with the page (a video played from its
+              saved page), or the device is offline: say so instead of leaving
+              a black band. See-through, so the player's own controls stay
+              usable underneath. */}
+          {player.status === 'error' && (
+            <View
+              pointerEvents="none"
+              className="absolute inset-0 items-center justify-center bg-black/70"
+            >
+              <Text className="text-white">{t('post.stream_failed')}</Text>
+            </View>
+          )}
         </Animated.View>
       ) : (
         <View

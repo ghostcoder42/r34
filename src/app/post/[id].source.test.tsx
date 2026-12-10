@@ -23,6 +23,7 @@ jest.mock('expo-router', () => ({
 
 const mockPlayer = {
   playing: false,
+  status: undefined as string | undefined,
   loop: false,
   play: jest.fn(),
   pause: jest.fn(),
@@ -201,6 +202,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockAutoplay.enabled = true;
   mockPlayer.playing = false;
+  mockPlayer.status = undefined;
   mockDownloadState.existingFiles = new Set<string>();
   mockSavedPage.detail = null;
   mockDetailState.isPending = false;
@@ -495,5 +497,26 @@ describe('Post screen — dead page toast', () => {
 
     await waitFor(() => expect(lastPlayerSource()).toBe('https://example.com/v1_720p.mp4'));
     expect(showMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('Post screen — stream failure', () => {
+  const EN_STREAM_FAILED = resources.en.translation.post.stream_failed;
+
+  it('says the video could not be played when the stream fails to load', async () => {
+    // E.g. the files went with the page: the saved addresses lead nowhere.
+    mockPlayer.status = 'error';
+
+    await setup(<Post />);
+
+    expect(screen.getByText(EN_STREAM_FAILED)).toBeTruthy();
+  });
+
+  it("doesn't say so while the stream loads or plays", async () => {
+    mockPlayer.status = 'loading';
+
+    await setup(<Post />);
+
+    expect(screen.queryByText(EN_STREAM_FAILED)).toBeNull();
   });
 });

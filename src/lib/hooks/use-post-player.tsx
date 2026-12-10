@@ -178,6 +178,8 @@ export function usePostPlayer(data: VideoDetail | undefined) {
 
   return {
     player,
+    // 'error' once the stream itself failed to load — the page can then say so.
+    status,
     videoSource,
     fullscreen,
     setFullscreen,
