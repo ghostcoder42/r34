@@ -1,10 +1,11 @@
 /** Non-interactive feedback overlays: center HUD, ripples, center play
  *  button, buffering spinner. */
 import { Icon } from '@/components/icon';
+import { useRef } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 import Animated, { FadeIn, FadeOut, useAnimatedStyle } from 'react-native-reanimated';
-import { ABS_FILL, HUD_BG, HUD_SEEK, HUD_SPEED, HUD_VOLUME } from './player-shared';
+import { ABS_FILL, HUD_BG, HUD_NONE, HUD_SEEK, HUD_SPEED, HUD_VOLUME } from './player-shared';
 
 export interface PlayerHudProps {
   hudMode: number;
@@ -27,6 +28,14 @@ export function PlayerHud({
   hudOpacitySV,
   hudLevelSV,
 }: PlayerHudProps) {
+  // Hiding starts with the mode going back to HUD_NONE while the opacity is
+  // still fading out on whatever is rendered, so the last content stays
+  // until the fade is over — it used to fall through to the volume /
+  // brightness layout, which flashed a sun after every volume swipe.
+  const lastModeRef = useRef(HUD_NONE);
+  if (hudMode !== HUD_NONE) lastModeRef.current = hudMode;
+  const shownMode = hudMode === HUD_NONE ? lastModeRef.current : hudMode;
+
   const hudStyle = useAnimatedStyle(() => ({ opacity: hudOpacitySV.value }));
   const hudBarStyle = useAnimatedStyle(() => ({ width: `${hudLevelSV.value * 100}%` }));
 
@@ -38,33 +47,35 @@ export function PlayerHud({
         style={[ABS_FILL, hudStyle]}
         className="items-center justify-center"
       >
-        <View
-          className="min-w-28 items-center gap-2 rounded-2xl px-5 py-4"
-          style={{ backgroundColor: HUD_BG }} // inline: NativeWind drops bg-*
-        >
-          {hudMode === HUD_SEEK ? (
-            <Text className="text-lg font-semibold text-white tabular-nums">{hudText}</Text>
-          ) : hudMode === HUD_SPEED ? (
-            <View className="flex-row items-center gap-2">
-              <Icon name="play-forward" size={22} color="#fb7185" />
-              <Text className="text-lg font-semibold text-white">{hudText}</Text>
-            </View>
-          ) : (
-            <>
+        {shownMode !== HUD_NONE && (
+          <View
+            className="min-w-28 items-center gap-2 rounded-2xl px-5 py-4"
+            style={{ backgroundColor: HUD_BG }} // inline: NativeWind drops bg-*
+          >
+            {shownMode === HUD_SEEK ? (
+              <Text className="text-lg font-semibold text-white tabular-nums">{hudText}</Text>
+            ) : shownMode === HUD_SPEED ? (
               <View className="flex-row items-center gap-2">
-                <Icon
-                  name={hudMode === HUD_VOLUME ? 'volume-medium' : 'sunny'}
-                  size={20}
-                  color="white"
-                />
-                <Text className="text-base font-semibold text-white tabular-nums">{hudText}</Text>
+                <Icon name="play-forward" size={22} color="#fb7185" />
+                <Text className="text-lg font-semibold text-white">{hudText}</Text>
               </View>
-              <View className="h-1 w-40 overflow-hidden rounded-full bg-white/25">
-                <Animated.View style={hudBarStyle} className="h-full rounded-full bg-white" />
-              </View>
-            </>
-          )}
-        </View>
+            ) : (
+              <>
+                <View className="flex-row items-center gap-2">
+                  <Icon
+                    name={shownMode === HUD_VOLUME ? 'volume-medium' : 'sunny'}
+                    size={20}
+                    color="white"
+                  />
+                  <Text className="text-base font-semibold text-white tabular-nums">{hudText}</Text>
+                </View>
+                <View className="h-1 w-40 overflow-hidden rounded-full bg-white/25">
+                  <Animated.View style={hudBarStyle} className="h-full rounded-full bg-white" />
+                </View>
+              </>
+            )}
+          </View>
+        )}
       </Animated.View>
 
       {/* Double-tap seek ripples */}
